@@ -1,0 +1,26 @@
+[package]
+name = "nexlock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "nexlock_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "NEXLOCK"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+nexlock-core = { path = "../crates/nexlock-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }

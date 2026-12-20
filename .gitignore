@@ -1,0 +1,23 @@
+# Dependencies and build output
+node_modules/
+target/
+dist/
+tools/bin/
+
+# Local environment files (never commit credentials)
+.env
+.env.*
+!.env.example
+
+# Local runtime data and key material
+*.db
+*.db-wal
+*.db-shm
+key.bin
+*.log
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
