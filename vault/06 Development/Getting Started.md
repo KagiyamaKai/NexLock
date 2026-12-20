@@ -23,9 +23,9 @@ Part of [[00 Home]]. Also see the repository `README.md`.
 npm install
 npm run build
 
-# Desktop (agent + Tauri shell)
-cargo build --release -p nexlock -p nexlock-agent
-# debug: cargo build -p nexlock -p nexlock-agent
+# Desktop (agent + standalone Tauri shell with embedded UI)
+cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol
+# debug (embedded UI): cargo build -p nexlock -p nexlock-agent --features nexlock/custom-protocol
 
 # Run
 .\target\release\NEXLOCK.exe

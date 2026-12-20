@@ -12,6 +12,13 @@ crate-type = ["rlib"]
 name = "NEXLOCK"
 path = "src/main.rs"
 
+[features]
+# Standard Tauri 2 toggle: `tauri build` enables `tauri/custom-protocol`
+# automatically to embed `dist/`; when invoking `cargo build` directly for a
+# standalone exe, pass `--features nexlock/custom-protocol` (otherwise WebView2
+# loads `devUrl` at http://localhost:1420).
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

@@ -219,10 +219,12 @@ npm install
 # 2. Type-check and build the React UI into dist/
 npm run build
 
-# 3. Build the Rust workspace (agent + Tauri shell)
-cargo build --release -p nexlock -p nexlock-agent
-#    or, for a debug build:
-# cargo build -p nexlock -p nexlock-agent
+# 3. Build the Rust workspace (agent + standalone Tauri shell with embedded UI)
+cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol
+#    (Omitting `--features nexlock/custom-protocol` makes NEXLOCK.exe look for
+#     the Vite dev server at http://localhost:1420 and show "can't reach this page".)
+#    or, for a debug build with embedded UI:
+# cargo build -p nexlock -p nexlock-agent --features nexlock/custom-protocol
 ```
 
 Build outputs:

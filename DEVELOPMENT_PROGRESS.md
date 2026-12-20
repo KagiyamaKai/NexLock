@@ -170,7 +170,7 @@ optional cloud backend) - verification / packaging in progress**
 | `cloud/` cargo test | Pass: 9 unit tests |
 | Cloud backend against Neon (`smoke_test.mjs`) | Pass (prior session): 45/45 checks |
 | `cloud_live` integration test (desktop core -> backend -> Neon) | Pass (prior session): 1 test (gated by `NEXLOCK_TEST_CLOUD_URL`) |
-| Desktop debug build (`cargo build -p nexlock -p nexlock-agent`) | Pass |
-| Desktop release build (`cargo build --release -p nexlock -p nexlock-agent`) | Pass (`NEXLOCK.exe` 6.6 MiB, `nexlock-agent.exe` 2.7 MiB) |
+| Desktop debug build (`cargo build -p nexlock -p nexlock-agent`) | Pass (note: standalone exe requires `--features nexlock/custom-protocol`) |
+| Desktop release build (`cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol`) | Pass (embedded UI) |
 | Release runtime smoke test (window, agent spawn, pipe `ping`/`status`, `key.bin`, `nexlock.db` v2) | Pass; interactive UI walkthrough pending |
 | Local SMTP seeding (`nexlock_setup.exe seed-smtp` / `smtp-status` in temp dir) | Pass; real email send pending |

@@ -21,7 +21,7 @@ Prepend `tools\bin` **before** `mingw64\bin` for every Tauri build:
 
 ```powershell
 $env:Path = "$PWD\tools\bin;$env:LOCALAPPDATA\Programs\mingw64\bin;$env:USERPROFILE\.cargo\bin;$env:Path"
-cargo build -p nexlock -p nexlock-agent
+cargo build -p nexlock -p nexlock-agent --features nexlock/custom-protocol
 ```
 
 The MSVC toolchain (or a path without spaces) does not need the shim.
@@ -41,8 +41,8 @@ The MSVC toolchain (or a path without spaces) does not need the shim.
 | Frontend typecheck + build | `npm run build` |
 | Core + agent check | `cargo check -p nexlock-core -p nexlock-agent` |
 | Shell check | `cargo check -p nexlock` |
-| Desktop debug build | `cargo build -p nexlock -p nexlock-agent` |
-| Desktop release build | `cargo build --release -p nexlock -p nexlock-agent` |
+| Desktop debug build (embedded UI) | `cargo build -p nexlock -p nexlock-agent --features nexlock/custom-protocol` |
+| Desktop release build (embedded UI) | `cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol` |
 | Cloud backend tests | `cd cloud; cargo test` |
 | Cloud release build | `cd cloud; cargo build --release` |
 | SMTP helper | `cargo run -p nexlock-core --example nexlock_setup -- <cmd>` |
