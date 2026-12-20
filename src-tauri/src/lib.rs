@@ -190,7 +190,7 @@ fn show_lock_prompt_window(app: &AppHandle) {
         let _ = win.set_focus();
         return;
     }
-    let _ = tauri::WebviewWindowBuilder::new(
+    if let Ok(win) = tauri::WebviewWindowBuilder::new(
         app,
         "lock-prompt",
         tauri::WebviewUrl::App("index.html".into()),
@@ -203,7 +203,27 @@ fn show_lock_prompt_window(app: &AppHandle) {
     .center()
     .always_on_top(true)
     .skip_taskbar(true)
-    .build();
+    .build()
+    {
+        // Dismiss any active pending prompt when the user closes the window
+        // via the native X button or Alt+F4 (instead of the Cancel button).
+        win.on_window_event(|event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                std::thread::spawn(|| {
+                    if let Ok(AgentResponse::Pending { prompt: Some(p) }) =
+                        pipe::request_timeout(&AgentRequest::GetPending, AGENT_TIMEOUT)
+                    {
+                        let _ = pipe::request_timeout(
+                            &AgentRequest::DismissPrompt {
+                                request_id: p.request_id,
+                            },
+                            AGENT_TIMEOUT,
+                        );
+                    }
+                });
+            }
+        });
+    }
 }
 
 fn parse_lock_prompt_args(args: &[String]) -> bool {

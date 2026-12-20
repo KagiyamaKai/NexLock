@@ -57,11 +57,12 @@ struct PendingPrompt {
     app_name: String,
     app_path: String,
     created_at: Instant,
+    last_ui_spawn: Instant,
 }
 
 struct UnlockedApp {
-    allowed_pids: HashSet<u32>,
     unlocked_at: Instant,
+    seen_running: bool,
 }
 
 struct MemState {
@@ -192,66 +193,109 @@ fn monitor_loop(agent: Arc<Agent>) {
         }
 
         let snapshot = process_monitor::snapshot_processes();
-        let running_pids: HashSet<u32> = snapshot.iter().map(|p| p.pid).collect();
 
-        apply_relocks(&agent, &apps, &running_pids);
-
-        // Look for protected applications that are not explicitly unlocked.
+        // Collect all running PIDs matching each protected app's canonical path
+        // once per tick. Every match is verified by canonical full path.
+        let mut matching_pids: HashMap<i64, Vec<u32>> = HashMap::new();
         for proc_info in &snapshot {
-            let Some(guard) = apps.iter().find(|a| a.exe_name == proc_info.name) else {
+            let candidates: Vec<&AppGuard> = apps
+                .iter()
+                .filter(|a| a.exe_name == proc_info.name)
+                .collect();
+            if candidates.is_empty() {
                 continue;
-            };
+            }
             let Some(full_path) = process_monitor::process_image_path(proc_info.pid) else {
                 continue;
             };
             let running_norm = process_monitor::normalize_path(&process_monitor::canonical_path(&full_path));
-            if running_norm != guard.normalized_path {
-                // Same file name but a different executable: never touch it.
-                continue;
-            }
-
-            let (allowed, pending_for_app) = {
-                let mem = agent.mem.lock().unwrap();
-                let allowed = mem
-                    .unlocked
-                    .get(&guard.app_id)
-                    .map(|u| u.allowed_pids.contains(&proc_info.pid))
-                    .unwrap_or(false);
-                let pending_for_app = mem.pending.as_ref().map(|p| p.app_id == guard.app_id).unwrap_or(false);
-                (allowed, pending_for_app)
-            };
-            if allowed || pending_for_app {
-                continue;
-            }
-
-            let terminated = process_monitor::terminate_pid(proc_info.pid);
-            if terminated {
-                create_prompt(&agent, guard, proc_info.pid);
-                break; // one prompt at a time
-            } else {
-                // Cannot stop the process (typically an elevated process while
-                // the agent runs unelevated). Report it honestly, throttled.
-                let mut mem = agent.mem.lock().unwrap();
-                let should_log = match mem.failure_log.get(&proc_info.pid) {
-                    Some(t) => t.elapsed() >= Duration::from_secs(FAILURE_LOG_THROTTLE_SECS),
-                    None => true,
-                };
-                if should_log {
-                    mem.failure_log.insert(proc_info.pid, Instant::now());
-                    drop(mem);
-                    let metadata = format!("{{\"appId\":{},\"pid\":{}}}", guard.app_id, proc_info.pid);
-                    let desc = format!(
-                        "NEXLOCK could not stop {} (PID {}) because it runs with higher privileges than the agent. Run the agent as administrator for full coverage.",
-                        guard.app_name, proc_info.pid
-                    );
-                    log_event(&agent.core, "suspicious_activity", "critical", &desc, Some(guard.app_id), Some(&metadata));
+            for guard in candidates {
+                if running_norm == guard.normalized_path {
+                    matching_pids.entry(guard.app_id).or_default().push(proc_info.pid);
                 }
+            }
+        }
+
+        apply_relocks(&agent, &apps, &matching_pids);
+
+        // Enforce locks on ALL matching PIDs of every non-unlocked app — even
+        // while a lock prompt is already open or the user is locked out. Never
+        // skip termination because `pending` is set (that allowed multi-process
+        // apps or repeated launches to slip past the lock).
+        let mut first_blocked: Option<(AppGuard, u32)> = None;
+        let mut prompt_app_seen = false;
+        for guard in &apps {
+            let Some(pids) = matching_pids.get(&guard.app_id) else {
+                continue;
+            };
+            let is_unlocked = {
+                let mem = agent.mem.lock().unwrap();
+                mem.unlocked.contains_key(&guard.app_id)
+            };
+            if is_unlocked {
+                continue;
+            }
+
+            for &pid in pids {
+                let terminated = process_monitor::terminate_pid(pid);
+                if terminated {
+                    if first_blocked.is_none() {
+                        first_blocked = Some((guard.clone(), pid));
+                    }
+                    let pending_matches = {
+                        let mem = agent.mem.lock().unwrap();
+                        mem.pending.as_ref().map(|p| p.app_id == guard.app_id).unwrap_or(false)
+                    };
+                    if pending_matches {
+                        prompt_app_seen = true;
+                    }
+                } else {
+                    // Cannot stop the process (typically an elevated process while
+                    // the agent runs unelevated). Report it honestly, throttled.
+                    let mut mem = agent.mem.lock().unwrap();
+                    let should_log = match mem.failure_log.get(&pid) {
+                        Some(t) => t.elapsed() >= Duration::from_secs(FAILURE_LOG_THROTTLE_SECS),
+                        None => true,
+                    };
+                    if should_log {
+                        mem.failure_log.insert(pid, Instant::now());
+                        drop(mem);
+                        let metadata = format!("{{\"appId\":{},\"pid\":{}}}", guard.app_id, pid);
+                        let desc = format!(
+                            "NEXLOCK could not stop {} (PID {}) because it runs with higher privileges than the agent. Run the agent as administrator for full coverage.",
+                            guard.app_name, pid
+                        );
+                        log_event(&agent.core, "suspicious_activity", "critical", &desc, Some(guard.app_id), Some(&metadata));
+                    }
+                }
+            }
+        }
+
+        // Deduplicate prompt creation (one prompt at a time), and if the user
+        // tries to open the already-pending app again, bring the prompt back up
+        // (throttled to every 2 seconds) without ever leaving the app running.
+        if let Some((guard, pid)) = first_blocked {
+            let action = {
+                let mut mem = agent.mem.lock().unwrap();
+                match mem.pending.as_mut() {
+                    None => Some((true, 0i64, String::new())),
+                    Some(p) if prompt_app_seen && p.last_ui_spawn.elapsed() >= Duration::from_secs(2) => {
+                        p.last_ui_spawn = Instant::now();
+                        Some((false, p.app_id, p.request_id.clone()))
+                    }
+                    Some(_) => None,
+                }
+            };
+            match action {
+                Some((true, _, _)) => create_prompt(&agent, &guard, pid),
+                Some((false, app_id, req_id)) => spawn_lock_prompt_ui(app_id, &req_id),
+                None => {}
             }
         }
     }
 }
 
-fn apply_relocks(agent: &Arc<Agent>, apps: &[AppGuard], running_pids: &HashSet<u32>) {
+fn apply_relocks(agent: &Arc<Agent>, apps: &[AppGuard], matching_pids: &HashMap<i64, Vec<u32>>) {
     let idle_secs = process_monitor::system_idle_seconds();
     let mut relocked: Vec<(i64, String)> = Vec::new();
     {
@@ -262,10 +306,14 @@ fn apply_relocks(agent: &Arc<Agent>, apps: &[AppGuard], running_pids: &HashSet<u
                 mem.unlocked.remove(&app_id);
                 continue;
             };
+            let pids = matching_pids.get(&app_id);
+            let is_running = pids.map(|v| !v.is_empty()).unwrap_or(false);
             let Some(state) = mem.unlocked.get_mut(&app_id) else { continue };
-            // Forget PIDs that already exited.
-            state.allowed_pids.retain(|pid| running_pids.contains(pid));
-            if state.allowed_pids.is_empty() {
+            if is_running {
+                state.seen_running = true;
+            } else if state.seen_running || state.unlocked_at.elapsed() >= Duration::from_secs(10) {
+                // Re-lock once all processes of the unlocked app have exited
+                // (with a 10 s startup grace window after relaunch).
                 mem.unlocked.remove(&app_id);
                 continue;
             }
@@ -280,8 +328,10 @@ fn apply_relocks(agent: &Arc<Agent>, apps: &[AppGuard], running_pids: &HashSet<u
                 .map(|m| m > 0 && idle_secs >= m as u64 * 60)
                 .unwrap_or(false);
             if timeout_hit || idle_hit {
-                for pid in state.allowed_pids.iter() {
-                    let _ = process_monitor::terminate_pid(*pid);
+                if let Some(list) = pids {
+                    for &pid in list {
+                        let _ = process_monitor::terminate_pid(pid);
+                    }
                 }
                 mem.unlocked.remove(&app_id);
                 relocked.push((app_id, guard.app_name.clone()));
@@ -298,12 +348,14 @@ fn create_prompt(agent: &Arc<Agent>, guard: &AppGuard, pid: u32) {
     let request_id = uuid::Uuid::new_v4().to_string();
     {
         let mut mem = agent.mem.lock().unwrap();
+        let now = Instant::now();
         mem.pending = Some(PendingPrompt {
             request_id: request_id.clone(),
             app_id: guard.app_id,
             app_name: guard.app_name.clone(),
             app_path: guard.exe_path.clone(),
-            created_at: Instant::now(),
+            created_at: now,
+            last_ui_spawn: now,
         });
     }
     let metadata = format!("{{\"appId\":{},\"pid\":{}}}", guard.app_id, pid);
@@ -554,33 +606,33 @@ fn submit_unlock(agent: &Arc<Agent>, request_id: &str, method: &str, credential:
         }
     }
 
-    // Success: relaunch the application and remember the new PID as allowed.
-    let mut launched_pid: Option<u32> = None;
-    let mut launch_error: Option<String> = None;
-    match process_monitor::spawn_executable(&pending.app_path) {
-        Ok(pid) => launched_pid = Some(pid),
-        Err(e) => launch_error = Some(e.to_string()),
+    // Mark unlocked BEFORE spawning so the monitor loop cannot race and kill
+    // the freshly relaunched process; roll back if launching fails.
+    {
+        let mut mem = agent.mem.lock().unwrap();
+        mem.unlocked.insert(
+            pending.app_id,
+            UnlockedApp {
+                unlocked_at: Instant::now(),
+                seen_running: false,
+            },
+        );
     }
 
-    {
+    let launch_error: Option<String> = match process_monitor::spawn_executable(&pending.app_path) {
+        Ok(_pid) => None,
+        Err(e) => {
+            agent.mem.lock().unwrap().unlocked.remove(&pending.app_id);
+            Some(e.to_string())
+        }
+    };
+
+    if launch_error.is_none() {
         let mut mem = agent.mem.lock().unwrap();
         if mem.pending.as_ref().map(|p| p.request_id.as_str()) == Some(request_id) {
             mem.pending = None;
         }
-        let entry = mem.unlocked.entry(pending.app_id).or_insert_with(|| UnlockedApp {
-            allowed_pids: HashSet::new(),
-            unlocked_at: Instant::now(),
-        });
-        entry.allowed_pids.clear();
-        if let Some(pid) = launched_pid {
-            entry.allowed_pids.insert(pid);
-        }
-        entry.unlocked_at = Instant::now();
     }
-
-    let metadata = format!("{{\"appId\":{},\"method\":\"{}\"}}", pending.app_id, method);
-    let desc = format!("{} was unlocked.", pending.app_name);
-    log_event(&agent.core, "app_unlocked", "info", &desc, Some(pending.app_id), Some(&metadata));
 
     match launch_error {
         Some(err) => UnlockResult {
@@ -589,12 +641,17 @@ fn submit_unlock(agent: &Arc<Agent>, request_id: &str, method: &str, credential:
             remaining_attempts: None,
             locked_out_seconds: None,
         },
-        None => UnlockResult {
-            ok: true,
-            message: format!("Unlocked. Launching {}...", pending.app_name),
-            remaining_attempts: None,
-            locked_out_seconds: None,
-        },
+        None => {
+            let metadata = format!("{{\"appId\":{},\"method\":\"{}\"}}", pending.app_id, method);
+            let desc = format!("{} was unlocked.", pending.app_name);
+            log_event(&agent.core, "app_unlocked", "info", &desc, Some(pending.app_id), Some(&metadata));
+            UnlockResult {
+                ok: true,
+                message: format!("Unlocked. Launching {}...", pending.app_name),
+                remaining_attempts: None,
+                locked_out_seconds: None,
+            }
+        }
     }
 }
 
