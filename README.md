@@ -451,6 +451,9 @@ results and pending verification items.
 - [`vault/`](vault/README.md) - an Obsidian vault with linked notes covering
   the same topics (open the folder as a vault in Obsidian, start at
   `00 Home.md`).
+- [`docs/HANDOFF_PROMPT.md`](docs/HANDOFF_PROMPT.md) - self-contained prompt for
+  handing the remaining verification/packaging work to another AI assistant
+  (contains no credentials).
 
 ---
 
