@@ -259,3 +259,22 @@ Lockout: countdown. No navigation away.
   tooltips; skeleton/spinner only for operations > 150 ms.
 - No dead buttons: every control maps to a backend command; unavailable
   features show a clear disabled state with explanation.
+
+---
+
+## 6. As-built addendum
+
+- The implemented screens follow sections 3.1-3.13. Cloud sync is an
+  additional card in Settings (server URL, sign in / register, status badge,
+  pending/failed/uploaded counts, Sync now, Sign out, expandable queue and
+  downloaded inbox). A small "Cloud offline - changes queued" indicator
+  appears in the sidebar only while signed in and unreachable; it never blocks
+  local use.
+- Sidebar collapse state persists through the `set_sidebar_collapsed` command;
+  the sidebar shows a protection status line and unread notification badge.
+- The lock-prompt window applies the persisted theme and polls the agent for
+  the pending request while open.
+- Intruder capture settings are shown disabled with an explicit "not available
+  in this build" explanation; no camera access is performed.
+- The email delivery log, notification preferences, SMTP configuration
+  (write-only password), and activity log CSV/JSON export are implemented.

@@ -6,6 +6,7 @@
 pub mod database;
 pub mod email;
 pub mod errors;
+pub mod ipc;
 pub mod security;
 pub mod services;
 pub mod util;

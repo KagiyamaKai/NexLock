@@ -112,12 +112,47 @@ pub fn verified_account() -> (Core, Mailbox, i64) {
         let conn = core.db.lock();
         repo::get_user(&conn).expect("user query").expect("user exists").id
     };
-    // Allow repeated recovery emails inside a single test run.
-    {
-        let conn = core.db.lock();
-        repo::set_i64(&conn, "resend_cooldown_seconds", 0).expect("cooldown setting");
-    }
+    // Allow repeated verification/recovery emails inside a single test run by
+    // backdating the recorded creation timestamps past the resend cooldown.
+    clear_resend_cooldown(&core);
     (core, mailbox, user_id)
+}
+
+/// Backdate every stored email-token creation time so resend cooldowns are
+/// considered elapsed. The cooldown setting itself is clamped to >= 30 s, so
+/// tests move the timestamps instead of changing the setting.
+pub fn clear_resend_cooldown(core: &Core) {
+    let past = (chrono::Utc::now() - chrono::Duration::minutes(10))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let conn = core.db.lock();
+    for table in [
+        "email_verification_tokens",
+        "email_change_requests",
+        "password_reset_tokens",
+    ] {
+        let _ = conn.execute(
+            &format!("UPDATE {table} SET created_at = ?1"),
+            rusqlite::params![past],
+        );
+    }
+}
+
+/// Clear the stored TOTP replay counter so a fresh code for the current step
+/// can be used. Only for tests: real usage waits for the next 30-second step.
+pub fn reset_totp_replay(core: &Core, user_id: i64) {
+    let conn = core.db.lock();
+    conn.execute(
+        "UPDATE mfa_configuration SET last_accepted_counter = NULL WHERE user_id = ?1",
+        rusqlite::params![user_id],
+    )
+    .expect("reset replay counter");
+}
+
+/// A valid TOTP code for the current step, bypassing the replay counter first.
+pub fn totp_fresh(core: &Core, user_id: i64, secret_b32: &str) -> String {
+    reset_totp_replay(core, user_id);
+    totp_code(secret_b32, 0)
 }
 
 /// Enable Google Authenticator and return `(enrollment_secret_b32, recovery_codes)`.

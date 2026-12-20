@@ -276,6 +276,8 @@ pub fn validate_session(core: &Core, token: &str) -> AppResult<Option<(SessionRo
     repo::touch_session(&conn, session.id, &new_expiry)?;
     let mut session = session;
     session.expires_at = new_expiry;
+    session.last_seen_at = crate::util::now_iso();
+    session.active = true;
     Ok(Some((session, user)))
 }
 

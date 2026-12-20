@@ -240,3 +240,117 @@ Frontend: `react`, `react-dom`, `typescript`, `vite`, `@vitejs/plugin-react`,
 4. Phase 8-9 discovery + agent + IPC + lock-prompt.
 5. Phase 10-11 UI pages, monitoring, advanced features.
 6. Phase 12 test pass, audit, release build, shortcut.
+
+---
+
+## 11. As-built addendum: offline-first architecture and cloud sync
+
+This section records what was actually implemented after Phases 5-12 and the
+offline-first / Neon cloud requirement. Sections 1-10 remain the design intent.
+
+### Workspace as built
+
+```
+NEXLOCK/
+  Cargo.toml                 workspace: crates/nexlock-core, agent, src-tauri
+  crates/nexlock-core/       core library: security, database, repositories,
+                             email, windows, ipc, services, util
+  agent/                     nexlock-agent.exe (single-instance user-mode agent)
+  src-tauri/                 NEXLOCK.exe (Tauri 2 shell, tray, commands)
+  src/                       React + TypeScript + Vite + Tailwind v4 frontend
+  cloud/                     SEPARATE crate/workspace: optional axum + sqlx
+                             HTTPS/JSON backend in front of Neon PostgreSQL
+  tools/                     windres shim for GNU builds with spaces in paths
+  docs/                      this documentation set
+```
+
+### Local-first guarantees
+
+- All local security (lock/unlock, password, PIN, TOTP, Windows Hello,
+  protection monitoring, profiles/rules, activity logs, lockouts, local
+  notifications, recovery codes) runs entirely against local SQLite and local
+  OS APIs. None of it calls the cloud.
+- The desktop app never reads `DATABASE_URL` and contains no PostgreSQL
+  client library. The Neon connection string exists only in the cloud backend
+  process environment.
+- Cloud sync is disabled until the user stores a server URL and signs in or
+  registers a cloud account.
+- The UI shows a small "Cloud offline - changes queued" indicator in the
+  sidebar and a status badge on Settings > Cloud sync; neither blocks any
+  local action.
+
+### Pending sync queue (`sync_events` in local SQLite)
+
+- Local changes that participate in sync (`security_event`, `protected_app`,
+  `app_rule`, `account_settings`, `profile`) are written in the SAME SQLite
+  transaction as the change, only when `cloud_enabled` is true.
+- Each event has a UUID `event_id`, entity type/id, operation, JSON payload,
+  `client_updated_at`, status (`pending` / `synced` / `conflict`), attempts,
+  `next_attempt_at`, `last_attempt_at`, `last_error`, `server_sequence`,
+  `synced_at`.
+- No discard: the queue is never dropped, truncated, or auto-pruned. Events
+  are marked `synced` only after the server explicitly acknowledges that exact
+  `eventId` as `accepted` or `duplicate`.
+- Failures keep the row pending, increment attempts, store the error, and set
+  exponential backoff (base 30 s doubling to a 1 h cap, plus jitter).
+- There are no continuous pings: a 30 s local timer only triggers a
+  non-forced sync when signed in, enabled, queue not empty, and backoff has
+  elapsed. A forced sync runs on explicit "Sync now", sign-in, or register.
+- Sign-out disables sync and keeps the pending queue; local changes made while
+  signed out are not queued until the next sign-in, which backfills existing
+  `security_events` and `account_settings`.
+- Pulled events from other devices are stored in a local inbox
+  (`cloud_events_inbox`) for review only and are never auto-applied to local
+  security configuration (fail-secure).
+- Conflicts from the server are kept with status `conflict` and surfaced in
+  the Cloud sync card; nothing is overwritten silently.
+
+### Cloud wire protocol (camelCase both sides)
+
+- `POST /v1/auth/register` and `/v1/auth/login`: `{email, password}` ->
+  `{userId, email, accessToken, refreshToken, expiresInSeconds}`.
+- `POST /v1/auth/refresh`: `{refreshToken}` -> `{accessToken, expiresInSeconds}`.
+- `POST /v1/sync/push`: `{deviceId, events: [{eventId, entityType, entityId,
+  operation, payload, clientUpdatedAt}]}` -> `{acks: [{eventId, status,
+  serverSequence, conflict, serverUpdatedAt}]}`.
+- `POST /v1/sync/pull`: `{deviceId, afterSequence, limit}` -> `{items:
+  [...CloudPullItem], nextSequence, hasMore}`.
+
+### Cloud backend (`cloud/`)
+
+Separate Cargo workspace (not a member of the desktop workspace)
+`nexlock-cloud`: axum 0.8 + sqlx 0.8 (runtime-tokio-rustls, postgres). Reads
+`DATABASE_URL` and `CLOUD_TOKEN_SECRET` from the environment only. Runs the
+migration in `cloud/migrations/0001_init.sql` on startup. Stateless
+HMAC-SHA256 access/refresh tokens with domain separation. Argon2id (same work
+factor as desktop) for the separate cloud account password. Push is idempotent
+on `(user_id, event_id)`; an older `clientUpdatedAt` for the same entity is
+flagged `conflict`. Pull is ordered by monotonic `server_sequence`. `/health`
+reports database reachability (503 when Neon is unreachable). The database URL
+is never logged.
+
+### Frontend structure
+
+- `src/lib/api.ts`: typed Tauri `invoke` wrappers for every command.
+- `src/lib/types.ts`: camelCase DTOs.
+- `src/lib/theme.ts`: applies theme/accent/reduce-motion to the document root.
+- `src/components/`: `ui.tsx` (buttons, inputs, cards, dialogs, tabs,
+  tooltips, code input, password strength, reauth dialog), `Sidebar.tsx`,
+  `AppIcon.tsx`, `RecoveryCodes.tsx`, `MfaEnrollDialog.tsx`,
+  `CloudSyncCard.tsx`.
+- `src/screens/`: Onboarding (4 steps), Unlock, Dashboard, Applications
+  (list/scan/add/details+rules), Protection (agent, profiles, guest mode,
+  honest limitations), Authentication, GoogleMfa, ActivityLogs, Notifications,
+  Settings (general, appearance, security, email/SMTP, cloud sync, about),
+  Recovery (5 steps), LockPrompt (420x380).
+- `src/App.tsx`: window routing (lock-prompt vs main), bootstrap, deep links,
+  events (`deep-link`, `cloud-sync`), session expiry, theme, toasts.
+
+### Honest limitations confirmed in this build
+
+- Intruder webcam capture is NOT implemented; `intruder_captures` returns an
+  empty list and the Settings UI says so. No camera access is performed.
+- The agent is user-mode; elevated processes need the optional Task Scheduler
+  elevated task (requires administrator approval).
+- Cloud email verification/MFA-metadata endpoints are not exposed by the cloud
+  backend yet (tables exist; desktop handles verification/recovery locally).

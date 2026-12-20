@@ -165,3 +165,89 @@ labels it as an optional extension and explains the requirement.
 - Deleting `key.bin` makes encrypted secrets unrecoverable (TOTP/SMTP must be
   reconfigured).
 - Export of security logs excludes all secrets by construction.
+
+---
+
+## 11. As-built addendum: offline-first, cloud trust boundary, and test evidence
+
+### Offline-first security statement
+
+NEXLOCK's security guarantees for local protection do not depend on any
+network service. Unlocking, password/PIN/Windows Hello verification, TOTP
+verification (RFC 6238 HMAC-SHA1, 30 s, 6 digits, ±1 step, strict replay
+counter), recovery codes, protection monitoring, lockouts, profiles/rules,
+activity logging, and local notifications all execute locally with SQLite and
+OS APIs. Email delivery and cloud sync are optional additions.
+
+Fail-secure rules:
+
+- If the cloud is unreachable, local authentication and protection continue.
+  Sync failures are queued, never treated as an authentication or protection
+  failure, and never weaken local policy.
+- The cloud is never consulted to decide whether to lock or unlock.
+- Pulled cloud events are stored in a local inbox for review and never
+  auto-applied to security configuration.
+- A conflict is flagged and kept; local configuration is not silently
+  overwritten.
+- Cloud sign-out keeps the local pending queue and disables sync.
+
+### Cloud trust boundary
+
+| Component | Sees Neon credentials? | Sees master password / PIN / TOTP secret / recovery codes? | Sees SMTP password? |
+| --- | --- | --- | --- |
+| Desktop exe (Tauri shell + core) | No | No plaintext beyond in-memory verification | Only via DPAPI/AES-GCM vault at send time |
+| React frontend | No | No (secrets sent only as user input over IPC) | Write-only; never returned |
+| Cloud backend (`cloud/`) | Yes, via runtime env `DATABASE_URL` | No | No |
+| Neon PostgreSQL | No (not applicable) | No | No |
+
+The database never stores plaintext local secrets. The cloud `users.password_hash`
+is an Argon2id hash of the separate cloud account password. The TOTP secret
+and recovery codes never leave the device; the cloud's `mfa_configuration`
+and `recovery_codes` tables are schema-only reservations for future metadata
+and hashes.
+
+### Cloud token and transport details
+
+- Tokens are HMAC-SHA256 signed with domain-separated keys derived from
+  `CLOUD_TOKEN_SECRET`; access tokens are rejected as refresh tokens and vice
+  versa. Default lifetimes 1 h / 30 days.
+- Cloud access and refresh tokens are stored encrypted with AES-256-GCM in
+  local SQLite (`cloud_access_token_enc`, `cloud_refresh_token_enc`).
+- The backend redacts `channel_binding` from Neon URLs (unsupported by sqlx)
+  and adds `sslmode=require` for non-local hosts. The URL is never logged.
+- The desktop sync client uses `ureq` with rustls and explicit connect/total
+  timeouts (5 s / 15 s).
+- Sync client retries once after a 401 using the refresh token; if refresh
+  also returns 401, stored tokens are cleared and the user is asked to sign in
+  again. Local security is unaffected.
+
+### Sync queue integrity
+
+- Event ids are UUID v4 generated locally; `(user_id, event_id)` is unique on
+  the server and an `event_id` is unique locally.
+- `mark_synced` only accepts a server acknowledgement matching the exact event
+  id; missing acks leave the row pending with backoff.
+- Backoff: base 30 s doubling per attempt, capped at 1 h, plus jitter; non-forced
+  syncs return early while backoff is active.
+
+### Automated test evidence (offline/sync and security)
+
+`cargo test -p nexlock-core` includes `tests/offline_sync.rs` with an
+in-process `MockCloud` HTTP server. Covered scenarios include: queueing only
+when enabled; UUID event ids; no discard on simulated outages; exponential
+backoff and next-attempt time; marking synced only after explicit server
+acknowledgement; conflict status retention; duplicate/idempotent acks; pull
+inbox without auto-apply; sign-out retaining the pending queue; backfill on
+sign-in; and that local protection/auth operations succeed while the cloud is
+unreachable. `tests/security_flows.rs` covers the authentication matrix
+(registration/email verification, MFA enrollment/disable/replace, recovery
+flows with TOTP or recovery codes, email change, lockouts, reauth, etc.).
+
+### Still honest about
+
+- NEXLOCK remains a user-mode application lock, not a substitute for Windows
+  account security, BitLocker, or administrator controls.
+- Intruder webcam capture is not implemented in this build.
+- Gmail/SMTP delivery depends on the user's app password; the desktop only
+  stores it encrypted. The app password shared during development should be
+  rotated by the user.

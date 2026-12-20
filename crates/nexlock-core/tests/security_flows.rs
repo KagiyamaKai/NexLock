@@ -94,10 +94,7 @@ fn resend_respects_cooldown() {
     let err = email_verification_service::resend_verification(&core).unwrap_err();
     assert!(is_rate_limited(&err), "unexpected: {err:?}");
     // With the cooldown elapsed (simulated), a new code is issued.
-    {
-        let conn = core.db.lock();
-        repo::set_i64(&conn, "resend_cooldown_seconds", 0).unwrap();
-    }
+    clear_resend_cooldown(&core);
     let before = mailbox.len();
     let res = email_verification_service::resend_verification(&core).expect("resend");
     assert!(res.email_sent);
@@ -138,12 +135,12 @@ fn login_creates_sliding_session_and_lockout_persists() {
     assert!(session.active);
     assert!(authentication_service::validate_session(&core, "bogus-token").unwrap().is_none());
 
-    // Four wrong passwords: still allowed, attempts decrease.
+    // Four wrong passwords: still allowed, attempts decrease (4, 3, 2, 1).
     for i in 0..4 {
         let err = authentication_service::login(&core, "password", "wrong-password-1!", None, "test", "Test PC")
             .unwrap_err();
         assert!(matches!(err, AppError::Unauthorized(_)), "unexpected: {err:?}");
-        assert_eq!(authentication_service::primary_lockout(&core).attempts_remaining, 3 - i);
+        assert_eq!(authentication_service::primary_lockout(&core).attempts_remaining, 4 - i);
     }
     // Fifth failure locks the account.
     let err = authentication_service::login(&core, "password", "wrong-password-1!", None, "test", "Test PC")
@@ -301,8 +298,8 @@ fn mfa_enrollment_confirm_login_and_disable() {
     let replay = totp_code(&secret, 0);
     let err = authentication_service::login(&core, "password", TEST_PASSWORD, Some(&replay), "test", "Test PC").unwrap_err();
     assert!(matches!(err, AppError::Unauthorized(_) | AppError::RateLimited(_)), "unexpected: {err:?}");
-    // A fresh code completes the unlock.
-    let fresh = totp_code(&secret, 2);
+    // A fresh code (next accepted step) completes the unlock.
+    let fresh = totp_fresh(&core, uid, &secret);
     let login = authentication_service::login(&core, "password", TEST_PASSWORD, Some(&fresh), "test", "Test PC")
         .expect("login with totp");
     assert!(login.mfa_enabled);
@@ -311,7 +308,7 @@ fn mfa_enrollment_confirm_login_and_disable() {
     let err = mfa_service::disable_mfa(&core, uid, &reauth_password(TEST_PASSWORD)).unwrap_err();
     assert!(matches!(err, AppError::Unauthorized(_)), "unexpected: {err:?}");
     // A wrong code is rejected.
-    let wrong = if totp_code(&secret, 3) == "000000" { "111111" } else { "000000" };
+    let wrong = if totp_fresh(&core, uid, &secret) == "000000" { "111111" } else { "000000" };
     let err = mfa_service::disable_mfa(
         &core,
         uid,
@@ -330,7 +327,7 @@ fn mfa_enrollment_confirm_login_and_disable() {
         &ReauthInput {
             method: "password".into(),
             credential: TEST_PASSWORD.into(),
-            totp: Some(totp_code(&secret, 4)),
+            totp: Some(totp_fresh(&core, uid, &secret)),
         },
     )
     .expect("disable mfa");
@@ -363,9 +360,11 @@ fn mfa_replace_authenticator_and_regenerate_recovery_codes() {
     assert!(confirmed.recovery_codes.is_none(), "replace must not re-issue codes");
 
     // Old authenticator no longer works; the new one does.
-    let err = mfa_service::verify_totp(&core, uid, &totp_code(&old_secret, 2), "test").unwrap_err();
+    let old_code = totp_fresh(&core, uid, &old_secret);
+    let err = mfa_service::verify_totp(&core, uid, &old_code, "test").unwrap_err();
     assert!(matches!(err, AppError::Unauthorized(_)), "unexpected: {err:?}");
-    mfa_service::verify_totp(&core, uid, &totp_code(&enrollment.secret, 1), "test").expect("new secret works");
+    let new_code = totp_fresh(&core, uid, &enrollment.secret);
+    mfa_service::verify_totp(&core, uid, &new_code, "test").expect("new secret works");
 
     // Regenerating recovery codes requires TOTP.
     let err = mfa_service::regenerate_recovery_codes(&core, uid, &reauth_password(TEST_PASSWORD)).unwrap_err();
@@ -376,7 +375,7 @@ fn mfa_replace_authenticator_and_regenerate_recovery_codes() {
         &ReauthInput {
             method: "password".into(),
             credential: TEST_PASSWORD.into(),
-            totp: Some(totp_code(&enrollment.secret, 2)),
+            totp: Some(totp_fresh(&core, uid, &enrollment.secret)),
         },
     )
     .expect("regenerate");
@@ -838,18 +837,19 @@ fn protected_apps_rules_profiles_and_pause() {
     assert!(summary.pin_enabled == false && summary.hello_enabled == false);
     assert!(!summary.mfa_enabled);
 
-    // Profiles: create, switch, guard-rails, delete.
+    // Profiles: create, switch, guard-rails, delete. (Seeded profiles are
+    // Default, Work and Guest, so use a different name here.)
     let profile = protection_service::create_profile(
         &core,
         uid,
         &ProfileInput {
-            name: "Work".into(),
+            name: "Office".into(),
             description: Some("Office apps".into()),
         },
         &reauth_password(TEST_PASSWORD),
     )
     .expect("create profile");
-    assert_eq!(profile.name, "Work");
+    assert_eq!(profile.name, "Office");
     assert!(!profile.is_default);
     let profiles = protection_service::list_profiles(&core).unwrap();
     assert_eq!(profiles.len(), 4);
@@ -859,13 +859,13 @@ fn protected_apps_rules_profiles_and_pause() {
     assert!(protection_service::update_profile(&core, uid, default_id, &ProfileInput { name: "X".into(), description: None }, &reauth_password(TEST_PASSWORD)).is_err());
     assert!(protection_service::delete_profile(&core, uid, default_id, &reauth_password(TEST_PASSWORD)).is_err());
     assert!(protection_service::delete_profile(&core, uid, guest_id, &reauth_password(TEST_PASSWORD)).is_err());
-    assert!(protection_service::create_profile(&core, uid, &ProfileInput { name: "work".into(), description: None }, &reauth_password(TEST_PASSWORD)).is_err());
+    assert!(protection_service::create_profile(&core, uid, &ProfileInput { name: "office".into(), description: None }, &reauth_password(TEST_PASSWORD)).is_err());
 
     // Switch active profile (needs re-auth).
     assert!(protection_service::set_active_profile(&core, uid, profile.id, &reauth_password("Wrong-Pass-1!")).is_err());
     let active = protection_service::set_active_profile(&core, uid, profile.id, &reauth_password(TEST_PASSWORD)).unwrap();
     assert!(active.active);
-    assert_eq!(protection_service::active_profile(&core).unwrap().name, "Work");
+    assert_eq!(protection_service::active_profile(&core).unwrap().name, "Office");
     // Active profile cannot be deleted; switch back first.
     assert!(protection_service::delete_profile(&core, uid, profile.id, &reauth_password(TEST_PASSWORD)).is_err());
     protection_service::set_active_profile(&core, uid, default_id, &reauth_password(TEST_PASSWORD)).unwrap();

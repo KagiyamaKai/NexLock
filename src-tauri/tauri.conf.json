@@ -26,6 +26,13 @@
       "csp": "default-src 'self'; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'"
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["nexlock"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],

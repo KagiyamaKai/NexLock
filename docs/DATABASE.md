@@ -253,3 +253,38 @@ Event types: `account_created`, `email_verification_sent`,
 
 Plaintext codes/secrets exist only in memory and in the outbound email; they
 are never written to the database, logs, or security events.
+
+---
+
+## 12. As-built addendum: schema version 2 (cloud sync) and Neon schema
+
+### Local SQLite additions (migration M002_CLOUD_SYNC)
+
+- `sync_events` - durable pending sync queue: `id`, unique `event_id`
+  (UUID), `entity_type`, `entity_id`, `operation`, `payload` (JSON text),
+  `client_updated_at`, `status` (`pending` / `synced` / `conflict`),
+  `attempts`, `next_attempt_at`, `last_attempt_at`, `last_error`,
+  `server_sequence`, `created_at`, `synced_at`.
+- `cloud_events_inbox` - events pulled from other devices, keyed unique by
+  `event_id` + `server_sequence`, with `received_at`. Informational only.
+- `schema_version` is now 2.
+
+Cloud client state is stored in `settings` as raw keys:
+`cloud_access_token_enc`, `cloud_access_expires_at`,
+`cloud_refresh_token_enc`, `cloud_email`, `cloud_user_id`, `cloud_server_url`,
+`cloud_enabled`, `cloud_online`, `cloud_last_sync_at`, `cloud_last_attempt_at`,
+`cloud_last_error`, `cloud_backoff_until`, `cloud_failure_count`,
+`cloud_pull_cursor`, `cloud_device_id`. Token values are AES-256-GCM encrypted.
+
+### Neon PostgreSQL schema (`cloud/migrations/0001_init.sql`)
+
+Tables: `users`, `email_verification_tokens`, `mfa_configuration`,
+`recovery_codes`, `password_reset_tokens`, `security_events`,
+`account_settings`, `sync_events`. Unique `(user_id, event_id)` on
+`security_events` and `sync_events`; monotonic `server_sequence` (`BIGSERIAL`)
+on `sync_events` for pull pagination; `users` lower-email unique index.
+`sync_events` stores one row per synced client event, including conflict
+flags, and is the source of truth for push acknowledgements.
+
+No plaintext master password, PIN, TOTP secret, recovery code, or SMTP
+credential is ever written to Neon.

@@ -283,8 +283,8 @@ mod tests {
             )
         );
         let svg = qr_svg(&url).unwrap();
-        assert!(svg.starts_with("<svg"));
-        assert!(svg.contains("</svg>"));
+        assert!(svg.contains("<svg"), "unexpected QR output: {}", &svg[..svg.len().min(80)]);
+        assert!(svg.trim_end().ends_with("</svg>"));
     }
 
     #[test]

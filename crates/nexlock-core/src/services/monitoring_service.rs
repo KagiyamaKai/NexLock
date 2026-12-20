@@ -98,7 +98,6 @@ pub fn dashboard_summary(
     let settings = repo::get_app_settings(&conn);
     let recent_events = repo::recent_events(&conn, 5)?;
     let last_event = recent_events.first().cloned();
-    let unread_notifications = notification_service::unread_count(core, user_id)?;
     let mut auth_methods = vec!["password".to_string()];
     if pin_enabled {
         auth_methods.push("pin".into());
@@ -106,7 +105,9 @@ pub fn dashboard_summary(
     if hello_enabled {
         auth_methods.push("hello".into());
     }
+    // Release the DB lock before calling helpers that lock it themselves.
     drop(conn);
+    let unread_notifications = notification_service::unread_count(core, user_id)?;
     let smtp = smtp_configured(core);
     let hello_available = windows_hello::is_available();
     let paused = agent_paused || protection_service::is_protection_paused(core);

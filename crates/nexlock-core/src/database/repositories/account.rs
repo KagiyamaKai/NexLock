@@ -524,7 +524,7 @@ pub fn get_email_token_by_hash(conn: &Connection, token_hash: &str) -> AppResult
         .query_row(
             &format!(
                 "SELECT {EMAIL_TOKEN_COLS} FROM email_verification_tokens
-                 WHERE token_hash = ?1 AND used_at IS NULL ORDER BY id DESC LIMIT 1"
+                 WHERE token_hash = ?1 ORDER BY id DESC LIMIT 1"
             ),
             params![token_hash],
             map_email_token,

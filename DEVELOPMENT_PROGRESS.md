@@ -1,7 +1,8 @@
 # NEXLOCK - Development Progress
 
 Last updated: 2026-12-21
-Current phase: **Phase 4 complete** - awaiting approval to begin Phase 5 (Authentication)
+Current phase: **Phases 5-12 implemented (core, agent, Tauri shell, React UI,
+optional cloud backend) - verification / packaging in progress**
 
 ## Phase status
 
@@ -10,56 +11,111 @@ Current phase: **Phase 4 complete** - awaiting approval to begin Phase 5 (Authen
 | 1 | Requirements analysis | Complete - see `docs/ARCHITECTURE.md`, `docs/SECURITY.md` |
 | 2 | UI/UX design | Complete - see `docs/UI_UX.md` |
 | 3 | Rust / Tauri architecture | Complete - see `docs/ARCHITECTURE.md` |
-| 4 | SQLite database and migrations | Complete (design) - see `docs/DATABASE.md` |
-| 5 | Authentication (password, PIN, Windows Hello, sessions) | Pending |
-| 6 | Google Authenticator MFA (TOTP, QR, recovery codes) | Pending |
-| 7 | Email verification + secure password recovery | Pending |
-| 8 | Windows application discovery | Pending |
-| 9 | Real application protection (agent, IPC, lock prompt) | Pending |
-| 10 | Monitoring, security events, activity logs | Pending |
-| 11 | Advanced features (profiles, schedules, guest mode, intruder detection, ...) | Pending |
-| 12 | Testing, audit, packaging | Pending |
+| 4 | SQLite database and migrations | Complete - M001 + M002 (schema version 2) |
+| 5 | Authentication (password, PIN, Windows Hello, sessions) | Implemented + core tests passing |
+| 6 | Google Authenticator MFA (TOTP, QR, recovery codes) | Implemented + core tests passing |
+| 7 | Email verification + secure password recovery | Implemented + core tests passing |
+| 8 | Windows application discovery | Implemented (Start Menu, desktop, registry uninstall scan) |
+| 9 | Real application protection (agent, IPC, lock prompt) | Implemented (agent crate + IPC + lock-prompt window); runtime verification pending |
+| 10 | Monitoring, security events, activity logs | Implemented + core tests passing |
+| 11 | Advanced features (profiles, schedules, guest mode, notifications, cloud sync) | Implemented; intruder webcam capture NOT implemented (documented) |
+| 12 | Testing, audit, packaging | Core tests passing; frontend typecheck/build passing; desktop exe build + runtime verification in progress |
 
 ## Environment baseline
 
 - Windows 11 Pro 25H2, user account, no admin assumed for normal operation.
 - Rust 1.100.1 (`stable-x86_64-pc-windows-gnu`), cargo 1.100.1.
-- WebView2 Runtime 159.0.4402.72 present.
-- Node.js / npm: **not installed yet** (required for Vite + React). Plan: install Node LTS.
-- MSVC build tools: not present. Plan: try GNU toolchain first; if Tauri resource
-  embedding fails, install VS Build Tools and switch to `stable-x86_64-pc-windows-msvc`.
-- Tauri CLI: not installed yet (will be added as npm dev dependency `@tauri-apps/cli`).
-- crates.io and registry.npmjs.org reachable.
+- WebView2 Runtime present.
+- Portable Node.js 26.15.1 + npm 11.21.3 at `%LOCALAPPDATA%\Programs\nodejs`.
+- Portable MinGW-w64 gcc 16.2 + windres at `%LOCALAPPDATA%\Programs\mingw64\bin`.
+- GNU builds with a space in the workspace path need the windres shim at
+  `tools/bin/windres.exe` first on PATH.
 
-## Completed in this planning pass
+## Architectural decisions (offline-first + Neon)
 
-- [x] Requirement analysis: local-first single-user account, email verification,
-      Google Authenticator TOTP, PIN, Windows Hello, recovery, app locking.
-- [x] Security architecture: DPAPI-wrapped data key + AES-256-GCM for secrets,
-      Argon2id for password/PIN, hashed tokens, rate limits, replay protection.
-- [x] Protection architecture: separate user-mode agent process, named-pipe IPC,
-      Tauri lock-prompt window, explicit OS-level enforcement evaluation.
-- [x] UI/UX specification: 8 pages + auth/onboarding/recovery/lock-prompt screens,
-      light/dark palette, sidebar, components, states.
-- [x] Database design: 17 tables, indexes, migrations strategy, encryption map.
-- [x] Development roadmap (Phases 5-12) and test plan.
+- **Local-first**: all local security (lock/unlock, password/PIN/TOTP/Hello,
+  monitoring, profiles/rules, logs, lockouts, local notifications, recovery
+  codes) works fully offline against local SQLite. See `docs/SECURITY.md`
+  section 11 and `docs/ARCHITECTURE.md` section 11.
+- **Pending sync queue**: `sync_events` in local SQLite (M002). Written in the
+  same transaction as local changes when cloud sync is enabled; UUID event ids;
+  never discarded; exponential backoff (30 s doubling to 1 h + jitter);
+  idempotent server acks; marked synced only after explicit confirmation;
+  conflicts retained as `conflict`; pulled events go to `cloud_events_inbox`
+  and are never auto-applied; 30 s local timer only syncs when needed (no
+  continuous pings); small "Cloud offline - changes queued" sidebar indicator.
+- **Cloud backend**: separate Cargo workspace `cloud/` (`nexlock-cloud`, axum
+  0.8 + sqlx 0.8 postgres runtime-tokio-rustls) with migration for 8 cloud
+  tables. It is the only component that reads `DATABASE_URL` and
+  `CLOUD_TOKEN_SECRET` from the environment. The desktop exe and React never
+  contain PostgreSQL credentials.
+- **Cloud wire protocol**: camelCase JSON on both sides; `/health`,
+  `/v1/auth/register|login|refresh`, `/v1/sync/push|pull`.
+- Core crate `Core::open(&Path)` / `Core::open_in_memory()`, `email_sink` test
+  interceptor, 10 services, 15 repositories.
 
-## Pending features
+## Completed
 
-Everything in Phases 5-12. Nothing below is implemented yet; no UI or backend
-code has been generated.
+- [x] Workspace and frontend scaffolding, icons, Tauri config, capabilities,
+      deep-link plugin config.
+- [x] `nexlock-core`: crypto vault (Argon2id, AES-256-GCM, DPAPI), database
+      M001 + M002, repositories, email (lettre + rustls, SMTP settings,
+      templates), Windows APIs (DPAPI, Hello, Toolhelp process monitor,
+      startup, registry, icons), IPC (`nexlock-agent-v1` named pipe), services:
+      authentication, account, mfa, email verification, recovery, protection,
+      monitoring, notification, email, cloud sync.
+- [x] Core tests: 28 lib unit tests, 22 `security_flows` tests, 11
+      `offline_sync` tests (in-process `MockCloud` HTTP server) - all passing.
+- [x] Agent `nexlock-agent.exe`: single-instance mutex, pipe server, ~100 ms
+      Toolhelp32 polling with canonical path matching, terminate + lock prompt,
+      prompt timeout, pause/resume, lock after timeout/inactivity, unlock via
+      primary credential (+ TOTP if `require_mfa_for_unlock`), relaunch,
+      suspicious activity logging for elevated processes.
+- [x] Tauri shell `src-tauri/src/lib.rs`: ~95 commands, in-memory session,
+      tray, single-instance, deep links, `--lock-prompt` window, 30 s local
+      sync loop, `password_strength`, `app_icon_data`, `start_with_windows`
+      registry sync on settings save.
+- [x] React UI: all 13 screens, sidebar (collapsible, tooltips, unread badge,
+      protection status, cloud-offline indicator), UI component library,
+      theme/accent/reduce-motion, recovery codes panel, MFA enrollment dialog,
+      cloud sync card. `npm run build` (tsc strict + vite) passes.
+- [x] Cloud backend crate `cloud/`: endpoints, HMAC tokens, Argon2id cloud
+      passwords, idempotent conflict-aware sync, migration, unit tests,
+      `.env.example`, README.
+- [x] Docs updated with as-built addenda: `docs/ARCHITECTURE.md`,
+      `docs/SECURITY.md`, `docs/DATABASE.md`, `docs/UI_UX.md`.
+
+## Pending / in progress
+
+- [ ] Verify cloud backend against Neon using runtime env vars only
+      (`DATABASE_URL` / `CLOUD_TOKEN_SECRET` supplied via process environment,
+      never written into files). Run end-to-end register/login/push/pull.
+- [ ] Build desktop binaries (debug or release) with the windres shim on PATH:
+      `nexlock-agent.exe` and `NEXLOCK.exe`; place them together.
+- [ ] Launch app, verify onboarding/unlock/dashboard flows at runtime; seed
+      SMTP settings through the Settings UI (encrypted at rest) and send a
+      test email.
+- [ ] Runtime-verify Windows Hello availability and agent lock-prompt flow.
+- [ ] Commit and push all post-`cb0f4c7` work to `origin main`
+      (https://github.com/KagiyamaKai/NexLock); scan for leaked secrets first.
+- [ ] Optional desktop shortcut and release packaging.
 
 ## Known issues / open risks
 
-- Tauri 2 on the GNU toolchain may fail to embed Windows resources (needs
-  `windres`/`rc`); fallback is installing MSVC Build Tools (admin/UAC) and
-  switching toolchains. To be resolved at the start of Phase 5.
-- Windows Hello requires a configured PIN/biometric/security key; on machines
-  without one the UI must fall back to password/PIN gracefully.
-- Webcam capture for intruder detection needs a camera and explicit opt-in; it
-  is optional and scheduled late (Phase 11).
-- Real SMTP delivery depends on the Gmail app password staying valid. Gmail
-  requires the From address to equal the authenticated account.
+- Windows Hello / webcam / shell-link runtime behaviour unverified until built
+  and run on the target machine.
+- Intruder webcam capture is not implemented (no camera crate). UI shows an
+  honest "not available in this build" state; `intruder_captures` returns an
+  empty list.
+- The standard agent cannot terminate elevated processes; optional elevated
+  agent task requires administrator approval via Task Scheduler.
+- The elevated task, tray behaviour, and autostart registry writes still need
+  runtime verification.
+- Cloud backend: email verification / MFA metadata / password reset cloud
+  endpoints are modelled in SQL only; not exposed yet. No server-side token
+  revocation list or rate limiting (documented in `cloud/README.md`).
+- Neon MCP server requires the user to sign in via `/mcps`; not required for
+  the backend because it uses the runtime `DATABASE_URL`.
 
 ## Security limitations (honest scope)
 
@@ -67,24 +123,27 @@ code has been generated.
   protection against local administrators, malware, Safe Mode, boot media, or
   anyone who can kill processes / edit the local database.
 - A non-elevated agent cannot terminate elevated ("Run as administrator")
-  processes. Optional elevated-agent mode (Task Scheduler, requires admin once)
-  extends coverage to elevated apps but is still not a security boundary.
-- Windows AppLocker is not available on Windows 11 Pro (Enterprise/Education
-  only). WDAC / App Control for Business is policy-based allow/deny requiring
-  administrator deployment and cannot prompt for a password per launch, so it
-  is documented as unsuitable and not used.
+  processes. The optional elevated-agent mode extends coverage but is still
+  not a security boundary.
+- Windows AppLocker is not available on Windows 11 Pro; WDAC / App Control is
+  policy-based and unsuited to per-launch prompts, so it is not used.
 - Store/UWP apps without a normal .exe path are not covered.
 - Relaunched apps lose their original command-line arguments.
-- Email verification and recovery require internet access; TOTP and unlocking
-  work fully offline.
-- The Gmail app password shared in chat will be stored DPAPI-encrypted locally
-  and never placed in frontend code, logs, or source files. It was disclosed in
-  chat and should be rotated after development if that is a concern.
+- Email verification and recovery require a configured SMTP server and network
+  access; TOTP and unlocking work fully offline.
+- Cloud sync is optional and must never be a single point of failure. The
+  desktop never talks to Neon directly.
+- The Gmail app password and Neon credentials shared in chat are treated as
+  sensitive: never written into source, frontend, docs, or logs. They were
+  disclosed in chat and should be rotated by the user.
 
 ## Testing results
 
 | Area | Result |
 | ---- | ------ |
-| Planning docs | Written, not yet reviewed by user |
-| Unit / integration / Windows tests | Not started (Phase 5+) |
-| Frontend build / typecheck | Not started |
+| `cargo test -p nexlock-core` | Pass: 28 lib + 22 security_flows + 11 offline_sync, 0 failed |
+| `cargo check -p nexlock-core -p nexlock-agent` | Pass |
+| `cargo check -p nexlock` (Tauri shell) | Pass |
+| `npm run build` (tsc strict + vite) | Pass (dist built) |
+| `cloud/` cargo check / tests / Neon integration | In progress |
+| Desktop exe build + runtime verification | Pending |

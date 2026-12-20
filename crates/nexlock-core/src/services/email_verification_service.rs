@@ -304,6 +304,13 @@ pub fn verify_email_link(core: &Core, link_token: &str) -> AppResult<VerifyEmail
             verified: true,
         });
     }
+    if token.used_at.is_some() {
+        // Used tokens are either already completed (handled above) or were
+        // superseded by a newer verification email and must not work.
+        return Err(AppError::Unauthorized(
+            "This verification link is invalid or was already used.".into(),
+        ));
+    }
     complete_email_verification(core, user.id, token.id, &user.email)
 }
 
