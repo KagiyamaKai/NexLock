@@ -111,6 +111,22 @@ fn cmd_test_email(core: &Core) -> Result<(), String> {
 }
 
 fn main() {
+    // Load a local `.env` from the current directory or a parent (for example
+    // the workspace root `NEXLOCK/.env`, which is gitignored). If the helper
+    // was started from an unrelated working directory, also look in the
+    // project ancestors of the executable (`NEXLOCK/.env`). Variables that
+    // already exist in the process environment always take precedence.
+    let _ = dotenvy::dotenv();
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors().skip(1).take(6) {
+            let candidate = dir.join(".env");
+            if candidate.is_file() {
+                let _ = dotenvy::from_path(&candidate);
+                break;
+            }
+        }
+    }
+
     let command = std::env::args().nth(1).unwrap_or_else(|| "info".to_string());
     let data_dir = util::data_dir();
     let core = match Core::open(&data_dir) {

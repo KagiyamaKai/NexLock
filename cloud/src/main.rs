@@ -235,7 +235,20 @@ async fn add_security_headers(
 
 #[tokio::main]
 async fn main() {
+    // Load `.env` from the working directory (or a parent). If the binary was
+    // started from an unrelated working directory, also try the project
+    // ancestors of the executable (cloud/.env, ../.env). Real environment
+    // variables always take precedence; dotenvy never overrides them.
     let _ = dotenvy::dotenv();
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors().skip(1).take(6) {
+            let candidate = dir.join(".env");
+            if candidate.is_file() {
+                let _ = dotenvy::from_path(&candidate);
+                break;
+            }
+        }
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

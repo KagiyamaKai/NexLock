@@ -309,6 +309,33 @@ leave your computer. For details, the wire protocol, and deployment notes see
 No credentials or keys are hardcoded anywhere in this repository. Do not
 commit `.env` files, real connection strings, or SMTP passwords.
 
+### Local `.env` files
+
+For development you can keep local secrets in `NEXLOCK/.env` and/or
+`cloud/.env`; both are gitignored (`.gitignore` excludes `.env` and `.env.*`,
+with `.env.example` allowed). The cloud backend and the
+`nexlock_setup` example load `.env` automatically from the working directory, a
+parent directory, or the project ancestors of the executable. Real process
+environment variables always take precedence over `.env` values.
+
+A single `NEXLOCK/.env` can hold everything:
+
+```dotenv
+DATABASE_URL="postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=require"
+CLOUD_TOKEN_SECRET=<at least 32 random characters>
+CLOUD_BIND_ADDR=127.0.0.1:8787
+NEXLOCK_SMTP_HOST=smtp.gmail.com
+NEXLOCK_SMTP_PORT=465
+NEXLOCK_SMTP_TLS=tls
+NEXLOCK_SMTP_USERNAME=you@gmail.com
+NEXLOCK_SMTP_PASSWORD=<provider app password>
+NEXLOCK_SMTP_FROM=you@gmail.com
+NEXLOCK_SMTP_SENDER_NAME=NEXLOCK
+```
+
+Vite only exposes `VITE_`-prefixed variables to the browser, so none of these
+values reach the React bundle. Never commit a real `.env`.
+
 ### Email (SMTP)
 
 Email is optional. Verification codes, password recovery, and alert emails

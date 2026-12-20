@@ -79,6 +79,13 @@ cargo run --release
 
 Migrations in `migrations/` run automatically on startup.
 
+Instead of exporting variables in the shell you can keep them in a local,
+gitignored `.env` file (see `.env.example`). On startup the server loads `.env`
+via `dotenvy` from the working directory or a parent directory, and also from
+the project ancestors of the executable (for example `cloud/.env` next to
+`target/`). Real process environment variables always take precedence, and
+`.env` is never loaded in a way that logs its values.
+
 In the desktop app open **Settings > Cloud sync**, enter the server URL
 (`http://127.0.0.1:8787` for local runs, or your HTTPS deployment URL), save
 it, and create or sign in to a cloud account. You can also set

@@ -94,6 +94,12 @@ Workspace: `crates/nexlock-core` (core library), `agent/` (`nexlock-agent.exe`),
 - Helpers: `crates/nexlock-core/examples/nexlock_setup.rs` (`info`, `smtp-status`,
   `seed-smtp`, `test-email`; secrets only from env vars), `cloud/scripts/smoke_test.mjs`
   (45 HTTP checks), `cloud/examples/prune_test_users.rs`.
+- Local secrets: the owner keeps local, gitignored `.env` files at `NEXLOCK/.env` and
+  `cloud/.env` (containing `DATABASE_URL`, `CLOUD_TOKEN_SECRET`, `CLOUD_BIND_ADDR`, and
+  `NEXLOCK_SMTP_*`). Both the cloud backend and the `nexlock_setup` helper load `.env`
+  automatically (working directory, parents, or executable ancestors); real environment
+  variables take precedence. Check for those files before asking for credentials; never
+  copy their contents into tracked files, docs, logs, or chat output.
 
 ### Verified test results at handoff
 
