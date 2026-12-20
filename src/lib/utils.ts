@@ -49,6 +49,14 @@ export function formatSeconds(total: number): string {
   return `${m}:${String(r).padStart(2, "0")}`;
 }
 
+export function formatLockout(total: number): string {
+  const secs = Math.max(1, Math.floor(total));
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  if (mins > 0) return `${mins}m ${String(rem).padStart(2, "0")}s`;
+  return `${secs}s`;
+}
+
 const EVENT_LABELS: Record<string, string> = {
   account_created: "Account created",
   email_verification_sent: "Verification email sent",
@@ -58,6 +66,7 @@ const EVENT_LABELS: Record<string, string> = {
   login_success: "Unlock succeeded",
   login_failed: "Unlock failed",
   auth_locked_out: "Authentication locked out",
+  auth_lockout_reset: "Lockout timer reset",
   password_changed: "Password changed",
   password_reset_completed: "Password reset completed",
   pin_set: "PIN set",

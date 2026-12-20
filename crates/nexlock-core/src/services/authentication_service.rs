@@ -55,6 +55,95 @@ pub fn primary_lockout(core: &Core) -> LockoutStatus {
         })
 }
 
+/// Clear an active primary-credential lockout after verifying an independent
+/// secondary factor (`totp`, `recovery_code`, or `hello`). Works fully offline.
+/// Never allows clearing a lockout with the same password/PIN that was locked out.
+pub fn reset_lockout_with_factor(core: &Core, method: &str, code: &str) -> AppResult<()> {
+    let user = {
+        let conn = core.db.lock();
+        repo::get_user(&conn)?
+            .ok_or_else(|| AppError::NotFound("No NEXLOCK account exists yet.".into()))?
+    };
+    let normalized = method.trim().to_ascii_lowercase();
+    let label = match normalized.as_str() {
+        "totp" | "mfa" | "google_auth" => {
+            if !mfa_service::is_enabled(core, user.id)? {
+                return Err(AppError::Validation(
+                    "Google Authenticator is not enabled on this account.".into(),
+                ));
+            }
+            let trimmed = code.trim();
+            if trimmed.is_empty() {
+                return Err(AppError::Validation(
+                    "Enter the 6-digit code from Google Authenticator.".into(),
+                ));
+            }
+            mfa_service::verify_totp(core, user.id, trimmed, "lockout_reset")?;
+            "Google Authenticator"
+        }
+        "recovery_code" | "recovery" => {
+            if !mfa_service::is_enabled(core, user.id)? {
+                return Err(AppError::Validation(
+                    "Recovery codes are not enabled on this account.".into(),
+                ));
+            }
+            let trimmed = code.trim();
+            if trimmed.is_empty() {
+                return Err(AppError::Validation("Enter a single-use recovery code.".into()));
+            }
+            mfa_service::use_recovery_code(core, user.id, trimmed)?;
+            "a recovery code"
+        }
+        "hello" | "windows_hello" => {
+            let enabled = {
+                let conn = core.db.lock();
+                repo::get_auth_method(&conn, user.id, "windows_hello")?
+                    .map(|m| m.enabled)
+                    .unwrap_or(false)
+            };
+            if !enabled {
+                return Err(AppError::Validation(
+                    "Windows Hello is not enabled on this account.".into(),
+                ));
+            }
+            if !windows_hello::request_verification("Reset NEXLOCK lockout timer") {
+                return Err(AppError::Unauthorized(
+                    "Windows Hello verification failed or was cancelled.".into(),
+                ));
+            }
+            "Windows Hello"
+        }
+        _ => {
+            return Err(AppError::Validation(
+                "Choose Google Authenticator, a recovery code, or Windows Hello to reset the lockout timer.".into(),
+            ));
+        }
+    };
+
+    let conn = core.db.lock();
+    repo::record_attempt(
+        &conn,
+        Some(user.id),
+        LOCAL_ID,
+        "password",
+        true,
+        "lockout_reset",
+        Some("lockout_cleared"),
+    )?;
+    repo::insert_event(
+        &conn,
+        &repo::NewEvent {
+            user_id: Some(user.id),
+            event_type: "auth_lockout_reset",
+            severity: "info",
+            description: &format!("Authentication lockout timer was reset using {label}."),
+            app_id: None,
+            metadata: Some(&format!("{{\"method\":\"{normalized}\"}}")),
+        },
+    )?;
+    Ok(())
+}
+
 fn locked_error(st: &LockoutStatus) -> AppError {
     AppError::RateLimited(rate_limiter::format_lockout(st.seconds_remaining))
 }

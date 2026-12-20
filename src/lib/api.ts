@@ -56,6 +56,9 @@ function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
 
 export const api = {
   bootstrap: () => call<BootstrapState>("bootstrap"),
+  lockoutStatus: () => call<number>("lockout_status"),
+  resetLockout: (method: string, code: string) =>
+    call<void>("reset_lockout", { method, code }),
   login: (method: string, credential: string, totp?: string | null) =>
     call<LoginResult>("login", { method, credential, totp: totp ?? null }),
   logout: () => call<void>("logout"),

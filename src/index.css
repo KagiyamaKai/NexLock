@@ -80,6 +80,11 @@ input, textarea, select, [data-selectable] {
   user-select: text;
 }
 
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+
 *:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;

@@ -243,6 +243,21 @@ fn bootstrap(state: State<'_, AppState>) -> CmdResult<BootstrapState> {
 }
 
 #[tauri::command]
+fn lockout_status(state: State<'_, AppState>) -> i64 {
+    let st = authentication_service::primary_lockout(&state.core);
+    if st.locked {
+        st.seconds_remaining.max(0)
+    } else {
+        0
+    }
+}
+
+#[tauri::command]
+fn reset_lockout(state: State<'_, AppState>, method: String, code: String) -> CmdResult<()> {
+    authentication_service::reset_lockout_with_factor(&state.core, &method, &code).map_err(err)
+}
+
+#[tauri::command]
 fn login(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1348,6 +1363,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bootstrap,
+            lockout_status,
+            reset_lockout,
             login,
             logout,
             set_public_theme,

@@ -4,7 +4,7 @@ import { AppWindow, Lock, ShieldAlert } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { applyTheme, systemPrefersDark } from "@/lib/theme";
 import type { LockPromptInfo, PublicSettings } from "@/lib/types";
-import { methodLabel } from "@/lib/utils";
+import { formatLockout, methodLabel } from "@/lib/utils";
 import { Alert, Button, Field, Input, PasswordInput, Tabs, TabsList, TabsTrigger } from "@/components/ui";
 import { LogoMark } from "@/components/Sidebar";
 
@@ -18,6 +18,11 @@ export function LockPrompt() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [lockout, setLockout] = React.useState(0);
+  const [mfaEnabled, setMfaEnabled] = React.useState(false);
+  const [showReset, setShowReset] = React.useState(false);
+  const [resetCode, setResetCode] = React.useState("");
+  const [resetBusy, setResetBusy] = React.useState(false);
+  const [resetError, setResetError] = React.useState<string | null>(null);
   const hadPrompt = React.useRef(false);
   const previewSettings = React.useRef<PublicSettings | null>(null);
 
@@ -29,6 +34,7 @@ export function LockPrompt() {
       .then((b) => {
         if (cancelled) return;
         previewSettings.current = b.publicSettings;
+        setMfaEnabled(b.mfaEnabled);
         applyTheme(b.publicSettings);
       })
       .catch(() => undefined);
@@ -188,6 +194,26 @@ export function LockPrompt() {
     if (v === "hello" && !mfaRequired && !locked) void submit("hello");
   };
 
+  const submitResetLockout = async () => {
+    setResetError(null);
+    if (resetCode.trim().length !== 6) {
+      setResetError("Enter the 6-digit code from Google Authenticator.");
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await api.resetLockout("totp", resetCode.trim());
+      setLockout(0);
+      setShowReset(false);
+      setResetCode("");
+      setError(null);
+    } catch (e) {
+      setResetError(errorMessage(e));
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   return (
     <div className="flex h-full w-full flex-col bg-background p-4">
       <div className="flex items-start gap-3">
@@ -213,10 +239,52 @@ export function LockPrompt() {
       <div className="mt-3 flex-1 space-y-2.5 overflow-y-auto">
         {locked ? (
           <Alert variant="warning">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <ShieldAlert className="h-3.5 w-3.5" />
-              Too many failed attempts. Try again in {lockout}s.
-            </span>
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                Too many failed attempts. Try again in{" "}
+                <span className="font-mono tabular-nums">{formatLockout(lockout)}</span>.
+              </span>
+              {mfaEnabled ? (
+                !showReset ? (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReset(true);
+                        setResetError(null);
+                      }}
+                      className="text-[11.5px] font-medium text-accent underline hover:opacity-80"
+                    >
+                      Reset timer with Google Authenticator
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2 rounded-lg border border-border bg-surface p-2.5 text-foreground">
+                    {resetError ? <Alert>{resetError}</Alert> : null}
+                    <div className="flex items-center gap-2">
+                      <Input
+                        inputMode="numeric"
+                        autoFocus
+                        placeholder="6-digit code"
+                        className="font-mono tracking-[0.25em] h-8"
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        onKeyDown={(e) => e.key === "Enter" && void submitResetLockout()}
+                      />
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        loading={resetBusy}
+                        onClick={() => void submitResetLockout()}
+                      >
+                        Reset
+                      </Button>
+                    </div>
+                  </div>
+                )
+              ) : null}
+            </div>
           </Alert>
         ) : null}
         {error && !locked ? <Alert>{error}</Alert> : null}

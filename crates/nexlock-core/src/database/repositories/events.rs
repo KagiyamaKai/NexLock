@@ -13,6 +13,7 @@ pub const EVENT_TYPES: &[&str] = &[
     "login_success",
     "login_failed",
     "auth_locked_out",
+    "auth_lockout_reset",
     "password_changed",
     "password_reset_completed",
     "pin_set",

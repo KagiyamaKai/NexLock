@@ -1010,3 +1010,40 @@ fn core_can_be_reopened_from_disk() {
     let cfg = nexlock_core::email::smtp::load_smtp_config(&core).expect("smtp config decrypts after reopen");
     assert_eq!(cfg.password, "app-password-for-tests");
 }
+
+#[test]
+fn reset_lockout_with_totp_and_recovery_code() {
+    let (core, _mailbox, uid) = verified_account();
+    // Without MFA enabled, totp lockout reset is refused.
+    assert!(authentication_service::reset_lockout_with_factor(&core, "totp", "123456").is_err());
+
+    let (secret, codes) = enable_mfa(&core, uid);
+    // Trigger lockout with 5 wrong passwords.
+    for _ in 0..5 {
+        let _ = authentication_service::login(&core, "password", "Definitely-Wrong-9!", None, "test", "PC");
+    }
+    assert!(authentication_service::primary_lockout(&core).locked);
+
+    // Wrong TOTP fails and keeps the lockout active.
+    let bad = if totp_code(&secret, 1) == "000000" { "111111" } else { "000000" };
+    assert!(authentication_service::reset_lockout_with_factor(&core, "totp", bad).is_err());
+    assert!(authentication_service::primary_lockout(&core).locked);
+
+    // Valid TOTP clears the lockout immediately and logs auth_lockout_reset.
+    authentication_service::reset_lockout_with_factor(&core, "totp", &totp_code(&secret, 1)).expect("reset via totp");
+    assert!(!authentication_service::primary_lockout(&core).locked);
+    assert!(authentication_service::login(&core, "password", TEST_PASSWORD, None, "test", "PC").is_ok());
+
+    // Trigger lockout again and clear with a single-use recovery code (MFA stays enabled).
+    for _ in 0..5 {
+        let _ = authentication_service::login(&core, "password", "Definitely-Wrong-9!", None, "test", "PC");
+    }
+    assert!(authentication_service::primary_lockout(&core).locked);
+    authentication_service::reset_lockout_with_factor(&core, "recovery_code", &codes[0])
+        .expect("reset via recovery code");
+    assert!(!authentication_service::primary_lockout(&core).locked);
+    assert!(mfa_service::is_enabled(&core, uid).unwrap());
+    assert_eq!(mfa_service::status(&core, uid).unwrap().remaining_recovery_codes, 9);
+    let evs = repo::events_by_types(&core.db.lock(), &["auth_lockout_reset"], 5).unwrap();
+    assert_eq!(evs.len(), 2);
+}
