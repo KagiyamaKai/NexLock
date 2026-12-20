@@ -26,7 +26,7 @@ Last updated: 2026-12-21
 | 9 | Application protection (agent, IPC, lock prompt) | Implemented; runtime flow verified partially |
 | 10 | Monitoring, events, activity logs | Implemented, tests passing |
 | 11 | Profiles, schedules, Guest mode, notifications, cloud sync | Implemented (webcam capture NOT implemented) |
-| 12 | Testing, audit, packaging | Core + cloud + live tests + frontend build passing; interactive UI verification remaining |
+| 12 | Testing, audit, packaging | Core + cloud tests + frontend build + release build & smoke test passing; interactive UI walkthrough & real SMTP send remaining |
 
 ## Completed
 
@@ -38,16 +38,17 @@ Last updated: 2026-12-21
 - [x] Offline-first queue with backoff, acks, conflicts, inbox
 - [x] Docs and README + this Obsidian vault
 - [x] Live cloud verification against Neon (Node smoke + Rust `cloud_live`)
-- [x] Desktop debug binaries built and launched; agent started; pipe present
+- [x] Desktop debug and release binaries built and smoke-tested; agent spawned; pipe `ping`/`status` verified; `key.bin` + `nexlock.db` (v2) created
+- [x] Local SMTP seeding verified in a temp dir via `nexlock_setup.exe` (`.env` auto-loaded, password encrypted)
+- [x] Minor UI polish (`CloudSyncCard` "Downloaded events" label; `Settings` appearance quick-apply preserves unsaved drafts)
 
 ## Remaining
 
 - [ ] Interactive UI walkthrough: onboarding, unlock, dashboard, adding apps
 - [ ] Lock-prompt flow against a real protected app; relaunch; Lock all
 - [ ] Windows Hello runtime verification
-- [ ] SMTP seeding through the UI / helper and a real test email
-- [ ] Release build + desktop shortcut
-- [ ] Commit + push latest changes to `origin main`
-- [ ] Optional: clean up `nexlock-live-*` / `nexlock-e2e-*` test rows in Neon
+- [ ] Seed SMTP into the real `%LOCALAPPDATA%\NEXLOCK` profile and send a real test email
+- [ ] Optional: desktop shortcut
+- [ ] Optional: re-run live cloud verification (`smoke_test.mjs` + `cloud_live`) if credentials/backend change
 
 Related: [[Known Issues]] · [[Testing]] · [[Getting Started]]

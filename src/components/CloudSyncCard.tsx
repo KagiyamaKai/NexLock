@@ -487,14 +487,14 @@ export function CloudSyncCard({ onStatusChange }: { onStatusChange?: () => void 
                 className="flex w-full items-center justify-between rounded-lg border border-border px-3.5 py-2.5 text-left text-[13px] font-medium text-foreground hover:bg-surface-muted"
               >
                 <span className="inline-flex items-center gap-2">
-                  <DownloadCloud className="h-4 w-4 text-muted-foreground" /> Downloaded from other devices ({inbox.length})
+                  <DownloadCloud className="h-4 w-4 text-muted-foreground" /> Downloaded events ({inbox.length})
                 </span>
                 <span className="text-[12px] font-normal text-muted-foreground">{showInbox ? "Hide" : "Show"}</span>
               </button>
               {showInbox ? (
                 inbox.length === 0 ? (
                   <div className="mt-2 rounded-lg border border-border p-3 text-[12.5px] text-muted-foreground">
-                    No events from other devices yet. Downloaded events are kept for review and are never applied to
+                    No downloaded events yet. Downloaded events are kept for review and are never applied to
                     this computer automatically.
                   </div>
                 ) : (

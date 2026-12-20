@@ -200,16 +200,28 @@ export function Settings({
   };
 
   // Quick apply for appearance-only changes (no reauth needed).
+  // Preserve any unsaved draft edits in General/Security while persisting only appearance.
   const applyAppearance = async (patch: Partial<AppSettings>) => {
     if (!settings || !savedSettings) return;
-    const next: AppSettings = { ...savedSettings, ...patch };
+    const prevSaved = savedSettings;
+    const next: AppSettings = { ...prevSaved, ...patch };
     setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
     try {
       const saved = await api.updateSettings(next, null);
-      await applySaved(saved);
+      setSavedSettings(saved);
+      setSettings((prev) => (prev ? { ...prev, ...patch } : saved));
+      onSettingsApplied(saved);
+      await refreshBootstrap();
     } catch (e) {
       toast.error(errorMessage(e));
-      setSettings(savedSettings);
+      setSettings((prev) => {
+        if (!prev) return prevSaved;
+        const reverted: AppSettings = { ...prev };
+        for (const key of Object.keys(patch) as (keyof AppSettings)[]) {
+          Object.assign(reverted, { [key]: prevSaved[key] });
+        }
+        return reverted;
+      });
     }
   };
 
