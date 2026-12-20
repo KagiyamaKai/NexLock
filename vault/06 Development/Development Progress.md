@@ -42,13 +42,15 @@ Last updated: 2026-12-21
 - [x] Local SMTP seeding verified in a temp dir via `nexlock_setup.exe` (`.env` auto-loaded, password encrypted)
 - [x] Minor UI polish (`CloudSyncCard` "Downloaded events" label; `Settings` appearance quick-apply preserves unsaved drafts)
 
+- [x] SMTP seeded from `.env` into real `%LOCALAPPDATA%\NEXLOCK` (`source=custom`, encrypted)
+- [x] Live Neon cloud re-verification passed (`smoke_test.mjs` `ALL PASSED`, `cloud_live` 1 passed, 4 test users pruned)
+
 ## Remaining
 
 - [ ] Interactive UI walkthrough: onboarding, unlock, dashboard, adding apps
 - [ ] Lock-prompt flow against a real protected app; relaunch; Lock all
 - [ ] Windows Hello runtime verification
-- [ ] Seed SMTP into the real `%LOCALAPPDATA%\NEXLOCK` profile and send a real test email
+- [ ] Send a real test email / verify registration email arrives via Gmail SMTP
 - [ ] Optional: desktop shortcut
-- [ ] Optional: re-run live cloud verification (`smoke_test.mjs` + `cloud_live`) if credentials/backend change
 
 Related: [[Known Issues]] · [[Testing]] · [[Getting Started]]

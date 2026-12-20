@@ -113,14 +113,17 @@ optional cloud backend) - verification / packaging in progress**
 - [ ] Interactive UI walkthrough (onboarding, unlock, dashboard, adding apps,
       lock-prompt flow against a real protected app, tray, theme persistence,
       activity logs, notifications, Google MFA flows).
-- [ ] Seed SMTP settings into the real `%LOCALAPPDATA%\NEXLOCK` profile
-      (through Settings UI or `nexlock_setup.exe seed-smtp`) and send a real
-      test email.
+- [x] SMTP settings seeded from `.env` into the real `%LOCALAPPDATA%\NEXLOCK`
+      profile (`nexlock_setup.exe seed-smtp`, `source=custom`, encrypted at
+      rest via DPAPI/AES-256-GCM).
+- [ ] Send a real test email (and verify email on registration) inside the app
+      to confirm Gmail delivery end-to-end.
+- [x] Live cloud backend re-verified against Neon using runtime env vars only
+      (`HEALTH=ok`, `smoke_test.mjs` `ALL PASSED`, `cloud_live` 1 passed in
+      10.00s, `prune_test_users` removed 4 test accounts, server stopped).
 - [ ] Runtime-verify Windows Hello availability and the agent lock-prompt flow
       against a protected application.
 - [ ] Optional: desktop shortcut (user-level, no admin required).
-- [ ] Optional: re-run live cloud verification (`smoke_test.mjs` + `cloud_live`)
-      if credentials or backend change.
 
 ## Known issues / open risks
 
@@ -168,9 +171,9 @@ optional cloud backend) - verification / packaging in progress**
 | `cargo check -p nexlock` (Tauri shell) | Pass |
 | `npm run build` (tsc strict + vite) | Pass (dist built) |
 | `cloud/` cargo test | Pass: 9 unit tests |
-| Cloud backend against Neon (`smoke_test.mjs`) | Pass (prior session): 45/45 checks |
-| `cloud_live` integration test (desktop core -> backend -> Neon) | Pass (prior session): 1 test (gated by `NEXLOCK_TEST_CLOUD_URL`) |
+| Cloud backend against Neon (`smoke_test.mjs`) | Pass: `ALL PASSED` (45 checks, re-verified) |
+| `cloud_live` integration test (desktop core -> backend -> Neon) | Pass: 1 test in 10.00s (re-verified; 4 test accounts pruned) |
 | Desktop debug build (`cargo build -p nexlock -p nexlock-agent`) | Pass (note: standalone exe requires `--features nexlock/custom-protocol`) |
-| Desktop release build (`cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol`) | Pass (embedded UI) |
+| Desktop release build (`cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol`) | Pass (embedded UI, 7.1 MiB) |
 | Release runtime smoke test (window, agent spawn, pipe `ping`/`status`, `key.bin`, `nexlock.db` v2) | Pass; interactive UI walkthrough pending |
-| Local SMTP seeding (`nexlock_setup.exe seed-smtp` / `smtp-status` in temp dir) | Pass; real email send pending |
+| Local SMTP seeding (`nexlock_setup.exe seed-smtp` / `smtp-status` in real profile) | Pass (`source=custom`, encrypted); real email send pending |
