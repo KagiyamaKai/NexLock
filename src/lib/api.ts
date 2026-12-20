@@ -207,6 +207,7 @@ export const api = {
 
   systemInfo: () => call<SystemInfo>("system_info"),
   appIconData: (appId: number) => call<string | null>("app_icon_data", { appId }),
+  iconDataByPath: (iconPath: string) => call<string | null>("icon_data_by_path", { iconPath }),
 };
 
 export function errorMessage(e: unknown): string {

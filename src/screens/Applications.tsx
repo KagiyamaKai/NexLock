@@ -19,7 +19,7 @@ import { api, errorMessage } from "@/lib/api";
 import type { AddAppInput, AppRule, DiscoveredApp, Profile, ProtectedApp, RuleInput } from "@/lib/types";
 import { useReauth } from "@/lib/useReauth";
 import { APP_CATEGORIES, cn, formatDateTime } from "@/lib/utils";
-import { AppIcon } from "@/components/AppIcon";
+import { AppIcon, CachedIcon } from "@/components/AppIcon";
 import {
   Alert,
   Badge,
@@ -930,9 +930,7 @@ function ScanDialog({
                 >
                   {on ? <Check className="h-3 w-3" /> : null}
                 </span>
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-muted text-muted-foreground">
-                  <AppWindow className="h-4 w-4" />
-                </div>
+                <CachedIcon iconPath={d.iconPath} size={32} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13.5px] font-medium text-foreground">{d.name}</div>
                   <div className="truncate text-[12px] text-muted-foreground">

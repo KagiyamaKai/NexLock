@@ -473,6 +473,36 @@ fn app_icon_data(state: State<'_, AppState>, app_id: i64) -> Option<String> {
     ))
 }
 
+/// Load a cached icon PNG strictly from `<data_dir>/icons/` (used by the
+/// "Scan installed applications" dialog before apps are added to protection).
+#[tauri::command]
+fn icon_data_by_path(state: State<'_, AppState>, icon_path: String) -> Option<String> {
+    use base64::Engine;
+    use std::path::Path;
+    uid(&state).ok()?;
+    let icons_dir = state.core.data_dir.join("icons").canonicalize().ok()?;
+    let target = Path::new(&icon_path).canonicalize().ok()?;
+    if target.parent() != Some(icons_dir.as_path()) {
+        return None;
+    }
+    let is_png = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("png"))
+        .unwrap_or(false);
+    if !is_png {
+        return None;
+    }
+    let bytes = std::fs::read(&target).ok()?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 #[tauri::command]
 fn verify_hello_now(app: AppHandle) -> CmdResult<bool> {
     let ok = windows_hello::request_verification("Verify it's you for NEXLOCK");
@@ -1327,6 +1357,7 @@ pub fn run() {
             hello_availability,
             password_strength,
             app_icon_data,
+            icon_data_by_path,
             verify_hello_now,
             list_sessions,
             revoke_session,
