@@ -61,15 +61,31 @@ export function UnlockScreen({
 
   React.useEffect(() => {
     void syncLockout();
+    const onFocus = () => void syncLockout();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void syncLockout();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [syncLockout]);
 
   React.useEffect(() => {
     if (lockout <= 0) return;
     const t = setInterval(() => {
-      setLockout((s) => (s <= 1 ? 0 : s - 1));
+      setLockout((s) => {
+        if (s <= 1) {
+          void syncLockout();
+          return 0;
+        }
+        return s - 1;
+      });
     }, 1000);
     return () => clearInterval(t);
-  }, [lockout > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lockout > 0, syncLockout]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submitResetLockout = async (overrideMethod?: "totp" | "recovery_code" | "hello") => {
     const m = overrideMethod ?? resetMethod;

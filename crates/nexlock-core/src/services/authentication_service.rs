@@ -31,13 +31,14 @@ pub fn normalize_method(method: &str) -> AppResult<&'static str> {
 
 fn primary_lockout_with(conn: &rusqlite::Connection) -> AppResult<(LockoutStatus, AppSettings)> {
     let settings = repo::get_app_settings(conn);
+    let lockout_secs = settings.lockout_duration_minutes * 60;
     let st = repo::lockout_state(
         conn,
         LOCAL_ID,
         PRIMARY_METHODS,
         settings.failed_attempt_limit as u32,
-        settings.lockout_duration_minutes * 60,
-        None,
+        lockout_secs,
+        Some(lockout_secs),
     )?;
     Ok((st, settings))
 }
