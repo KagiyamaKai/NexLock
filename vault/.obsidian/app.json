@@ -1,0 +1,13 @@
+{
+  "alwaysUpdateLinks": true,
+  "newLinkFormat": "shortest",
+  "useMarkdownLinks": false,
+  "showLineNumber": false,
+  "readableLineLength": true,
+  "strictLineBreaks": false,
+  "attachmentFolderPath": "Attachments",
+  "promptDelete": true,
+  "trashOption": "local",
+  "showUnsupportedFiles": false,
+  "userIgnoreFilters": []
+}

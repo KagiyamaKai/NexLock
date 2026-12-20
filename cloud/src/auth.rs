@@ -14,7 +14,6 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -151,10 +150,6 @@ fn dummy_verify(password: &str) {
     }
 }
 
-fn format_ts(dt: DateTime<Utc>) -> String {
-    dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
 /// Issue a fresh access + refresh token pair for a user.
 fn issue_tokens(state: &AppState, user_id: &str, email: &str) -> Result<(String, String), ApiError> {
     let now = now_secs();
@@ -195,6 +190,7 @@ pub async fn register(
 
     let password_hash = run_blocking(move || hash_password(&password))
         .await
+        .map_err(|e| ApiError::internal("hash cloud password", e))?
         .map_err(|e| ApiError::internal("hash cloud password", e))?;
 
     let row: Option<(Uuid,)> = sqlx::query_as(
@@ -345,10 +341,6 @@ where
     tokio::task::spawn_blocking(f).await
 }
 
-pub fn format_datetime(dt: DateTime<Utc>) -> String {
-    format_ts(dt)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,7 +353,9 @@ mod tests {
         assert!(normalize_email("a b@example.com").is_err());
         assert!(normalize_email("@example.com").is_err());
         assert!(normalize_email("a@example.com@evil.com").is_err());
-        assert!(normalize_email("a@example.com\n").is_err());
+        assert!(normalize_email("a@exa\nmple.com").is_err());
+        // Surrounding whitespace/newlines are trimmed like a pasted value.
+        assert_eq!(normalize_email("a@example.com\n").unwrap(), "a@example.com");
     }
 
     #[test]

@@ -1,0 +1,53 @@
+---
+title: Development Progress
+tags:
+  - nexlock
+  - development
+  - meta
+---
+
+# Development Progress
+
+Part of [[00 Home]]. Canonical file: `DEVELOPMENT_PROGRESS.md` (update that
+file when things change, then this note).
+
+Last updated: 2026-12-21
+
+| Phase | Title | Status |
+| --- | --- | --- |
+| 1 | Requirements analysis | Complete |
+| 2 | UI/UX design | Complete |
+| 3 | Rust / Tauri architecture | Complete |
+| 4 | SQLite database and migrations | Complete - M001 + M002 (schema v2) |
+| 5 | Authentication (password, PIN, Hello, sessions) | Implemented, tests passing |
+| 6 | Google Authenticator MFA | Implemented, tests passing |
+| 7 | Email verification + password recovery | Implemented, tests passing |
+| 8 | Application discovery | Implemented |
+| 9 | Application protection (agent, IPC, lock prompt) | Implemented; runtime flow verified partially |
+| 10 | Monitoring, events, activity logs | Implemented, tests passing |
+| 11 | Profiles, schedules, Guest mode, notifications, cloud sync | Implemented (webcam capture NOT implemented) |
+| 12 | Testing, audit, packaging | Core + cloud + live tests + frontend build passing; interactive UI verification remaining |
+
+## Completed
+
+- [x] Core crate with all services, migrations and repositories
+- [x] Agent crate (`nexlock-agent.exe`)
+- [x] Tauri shell (~95 commands, tray, deep links, lock prompt, sync loop)
+- [x] Full React UI (13 screens) with strict TypeScript
+- [x] Cloud backend crate + Neon migration + API
+- [x] Offline-first queue with backoff, acks, conflicts, inbox
+- [x] Docs and README + this Obsidian vault
+- [x] Live cloud verification against Neon (Node smoke + Rust `cloud_live`)
+- [x] Desktop debug binaries built and launched; agent started; pipe present
+
+## Remaining
+
+- [ ] Interactive UI walkthrough: onboarding, unlock, dashboard, adding apps
+- [ ] Lock-prompt flow against a real protected app; relaunch; Lock all
+- [ ] Windows Hello runtime verification
+- [ ] SMTP seeding through the UI / helper and a real test email
+- [ ] Release build + desktop shortcut
+- [ ] Commit + push latest changes to `origin main`
+- [ ] Optional: clean up `nexlock-live-*` / `nexlock-e2e-*` test rows in Neon
+
+Related: [[Known Issues]] · [[Testing]] · [[Getting Started]]

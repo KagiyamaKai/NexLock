@@ -106,6 +106,32 @@ cargo test
 Unit tests cover token signing/verification, credential validation, Argon2id
 hashing, and request helpers. They do not need a database.
 
+The repository also contains an optional live integration test in
+`crates/nexlock-core/tests/cloud_live.rs` that runs only when
+`NEXLOCK_TEST_CLOUD_URL` points at a running backend. It registers throwaway
+accounts named `nexlock-live-*@example.com` and exercises register, push, pull,
+conflict, isolation, and sign-out. Remove those test accounts (and the
+`nexlock-e2e-*@example.com` accounts from any manual smoke tests) with:
+
+```powershell
+cargo run --release --example prune_test_users
+```
+
+(from inside `cloud/`, with `DATABASE_URL` set in the environment).
+
+A standalone HTTP contract smoke test is included at `cloud/scripts/smoke_test.mjs`
+(Node 18+ with built-in `fetch`; no npm packages needed). With the backend
+running on the default address:
+
+```powershell
+node scripts/smoke_test.mjs http://127.0.0.1:8787
+```
+
+It checks 45 behaviours (health, validation, register/login/refresh, token
+kinds, push accepted/conflict/duplicate, pull ordering/pagination, account
+isolation, batch limits) and prints `ALL PASSED` on success. It creates
+`nexlock-e2e-*@example.com` accounts that `prune_test_users` removes.
+
 ## Honest limitations
 
 - Email verification, MFA enrollment metadata sync, and password reset tokens

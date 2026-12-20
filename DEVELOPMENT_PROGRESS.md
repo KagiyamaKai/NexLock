@@ -1,4 +1,4 @@
-# NEXLOCK - Development Progress
+﻿# NEXLOCK - Development Progress
 
 Last updated: 2026-12-21
 Current phase: **Phases 5-12 implemented (core, agent, Tauri shell, React UI,
@@ -64,7 +64,7 @@ optional cloud backend) - verification / packaging in progress**
       startup, registry, icons), IPC (`nexlock-agent-v1` named pipe), services:
       authentication, account, mfa, email verification, recovery, protection,
       monitoring, notification, email, cloud sync.
-- [x] Core tests: 28 lib unit tests, 22 `security_flows` tests, 11
+- [x] Core tests: 29 lib unit tests, 22 `security_flows` tests, 11
       `offline_sync` tests (in-process `MockCloud` HTTP server) - all passing.
 - [x] Agent `nexlock-agent.exe`: single-instance mutex, pipe server, ~100 ms
       Toolhelp32 polling with canonical path matching, terminate + lock prompt,
@@ -83,21 +83,28 @@ optional cloud backend) - verification / packaging in progress**
       passwords, idempotent conflict-aware sync, migration, unit tests,
       `.env.example`, README.
 - [x] Docs updated with as-built addenda: `docs/ARCHITECTURE.md`,
-      `docs/SECURITY.md`, `docs/DATABASE.md`, `docs/UI_UX.md`.
-
-## Pending / in progress
-
-- [ ] Verify cloud backend against Neon using runtime env vars only
+      `docs/SECURITY.md`, `docs/DATABASE.md`, `docs/UI_UX.md`; root `README.md`
+      added; Obsidian vault added under `vault/`.
+- [x] Local SMTP/maintenance helper `crates/nexlock-core/examples/nexlock_setup.rs`.
+- [x] Cloud backend verified against Neon using runtime env vars only
       (`DATABASE_URL` / `CLOUD_TOKEN_SECRET` supplied via process environment,
-      never written into files). Run end-to-end register/login/push/pull.
-- [ ] Build desktop binaries (debug or release) with the windres shim on PATH:
-      `nexlock-agent.exe` and `NEXLOCK.exe`; place them together.
-- [ ] Launch app, verify onboarding/unlock/dashboard flows at runtime; seed
-      SMTP settings through the Settings UI (encrypted at rest) and send a
-      test email.
-- [ ] Runtime-verify Windows Hello availability and agent lock-prompt flow.
-- [ ] Commit and push all post-`cb0f4c7` work to `origin main`
-      (https://github.com/KagiyamaKai/NexLock); scan for leaked secrets first.
+      never written into files): migration applied; `cloud/scripts/smoke_test.mjs`
+      passed 45/45 HTTP checks; `cargo test -p nexlock-core --test cloud_live`
+      passed against the live backend + Neon (desktop core register -> queue ->
+      push -> second device sign-in -> pull into inbox without auto-apply ->
+      account isolation -> conflict flagged and kept -> sign-out keeps queue).
+- [x] Test accounts pruned from Neon with `cloud/examples/prune_test_users.rs`.
+- [x] Debug desktop binaries built with the windres shim (`target\debug\NEXLOCK.exe`,
+      `target\debug\nexlock-agent.exe`); app launched in a temporary data dir,
+      main window opened, agent process started, named pipe
+      `\\.\pipe\nexlock-agent-v1` confirmed, `key.bin` and `nexlock.db` created.
+- [ ] Interactive UI walkthrough (onboarding/unlock/dashboard adding apps).
+- [ ] Seed SMTP settings through the Settings UI or helper (encrypted at rest)
+      and send a real test email.
+- [ ] Runtime-verify Windows Hello availability and the agent lock-prompt flow
+      against a protected application.
+- [ ] Commit and push the latest work (README, vault, cloud live test, helper,
+      cloud docs) to `origin main` (https://github.com/KagiyamaKai/NexLock).
 - [ ] Optional desktop shortcut and release packaging.
 
 ## Known issues / open risks
@@ -141,9 +148,12 @@ optional cloud backend) - verification / packaging in progress**
 
 | Area | Result |
 | ---- | ------ |
-| `cargo test -p nexlock-core` | Pass: 28 lib + 22 security_flows + 11 offline_sync, 0 failed |
+| `cargo test -p nexlock-core` | Pass: 29 lib + 22 security_flows + 11 offline_sync (+ 1 gated cloud_live), 0 failed |
 | `cargo check -p nexlock-core -p nexlock-agent` | Pass |
 | `cargo check -p nexlock` (Tauri shell) | Pass |
 | `npm run build` (tsc strict + vite) | Pass (dist built) |
-| `cloud/` cargo check / tests / Neon integration | In progress |
-| Desktop exe build + runtime verification | Pending |
+| `cloud/` cargo test | Pass: 9 unit tests |
+| Cloud backend against Neon (`smoke_test.mjs`) | Pass: 45/45 checks |
+| `cloud_live` integration test (desktop core -> backend -> Neon) | Pass: 1 test (gated by `NEXLOCK_TEST_CLOUD_URL`) |
+| Desktop debug build (`cargo build -p nexlock -p nexlock-agent`) | Pass |
+| Runtime launch smoke test (window, agent process, pipe, data files) | Pass; interactive UI walkthrough pending |

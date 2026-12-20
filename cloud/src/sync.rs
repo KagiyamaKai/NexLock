@@ -74,7 +74,9 @@ pub struct PushResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullBody {
+    /// Accepted for protocol symmetry; pull is scoped to the token's user.
     #[serde(default)]
+    #[allow(dead_code)]
     pub device_id: String,
     #[serde(default)]
     pub after_sequence: i64,
