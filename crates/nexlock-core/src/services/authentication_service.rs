@@ -511,3 +511,233 @@ pub fn account_mfa_enabled(core: &Core) -> AppResult<bool> {
 pub fn account_email(core: &Core, user_id: i64) -> AppResult<Option<String>> {
     Ok(repo::get_user_by_id(&core.db.lock(), user_id)?.map(|u| u.email))
 }
+
+// ---------------------------------------------------------------------------
+// Uninstall authorization gate (offline-first: primary + MFA, optional email)
+// ---------------------------------------------------------------------------
+
+const UNINSTALL_CODE_HASH_KEY: &str = "uninstall_code_hash";
+const UNINSTALL_CODE_EXPIRES_KEY: &str = "uninstall_code_expires_at";
+const UNINSTALL_CODE_ATTEMPTS_KEY: &str = "uninstall_code_attempts";
+const UNINSTALL_CODE_SENT_KEY: &str = "uninstall_code_sent_at";
+const UNINSTALL_CODE_MAX_ATTEMPTS: i64 = 5;
+
+pub fn uninstall_auth_info(core: &Core) -> AppResult<UninstallAuthInfo> {
+    let conn = core.db.lock();
+    let user = repo::get_user(&conn)?;
+    let settings = repo::get_app_settings(&conn);
+    let (mfa_enabled, pin_enabled, hello_enabled) = match &user {
+        Some(u) => (
+            repo::get_mfa(&conn, u.id)?.enabled,
+            repo::get_auth_method(&conn, u.id, "pin")?
+                .map(|m| m.enabled && m.secret_hash.is_some())
+                .unwrap_or(false),
+            repo::get_auth_method(&conn, u.id, "windows_hello")?
+                .map(|m| m.enabled)
+                .unwrap_or(false),
+        ),
+        None => (false, false, false),
+    };
+    drop(conn);
+    let smtp = smtp_configured(core);
+    let has_account = user.is_some();
+    Ok(UninstallAuthInfo {
+        has_account,
+        email: user.map(|u| u.email),
+        mfa_enabled,
+        pin_enabled,
+        hello_enabled,
+        hello_available: windows_hello::is_available(),
+        email_required: has_account && settings.require_email_for_uninstall && smtp,
+        smtp_configured: smtp,
+    })
+}
+
+pub fn send_uninstall_email_code(core: &Core) -> AppResult<EmailVerificationResult> {
+    use crate::email::{smtp, templates};
+    use crate::security::email_tokens as et;
+    use crate::util::{now_iso, seconds_since};
+
+    let (user, settings) = {
+        let conn = core.db.lock();
+        let user = repo::get_user(&conn)?
+            .ok_or_else(|| AppError::NotFound("No NEXLOCK account exists yet.".into()))?;
+        let settings = repo::get_app_settings(&conn);
+        if let Some(sent_at) = repo::get_raw(&conn, UNINSTALL_CODE_SENT_KEY)? {
+            let elapsed = seconds_since(&sent_at);
+            if elapsed < settings.resend_cooldown_seconds {
+                let wait = settings.resend_cooldown_seconds - elapsed;
+                return Err(AppError::RateLimited(format!(
+                    "Wait {wait}s before requesting another code."
+                )));
+            }
+        }
+        (user, settings)
+    };
+    if !smtp_configured(core) {
+        return Err(AppError::Email(
+            "Email delivery (SMTP) is not configured on this computer.".into(),
+        ));
+    }
+
+    let code = et::generate_email_code();
+    let code_hash = et::hash_email_code(core.vault.pepper(), &code);
+    let expires_minutes = settings.email_code_expiry_minutes.clamp(5, 60);
+    let expires_at = now_plus_minutes(expires_minutes);
+    {
+        let conn = core.db.lock();
+        repo::set_raw(&conn, UNINSTALL_CODE_HASH_KEY, &code_hash)?;
+        repo::set_raw(&conn, UNINSTALL_CODE_EXPIRES_KEY, &expires_at)?;
+        repo::set_i64(&conn, UNINSTALL_CODE_ATTEMPTS_KEY, 0)?;
+        repo::set_raw(&conn, UNINSTALL_CODE_SENT_KEY, &now_iso())?;
+    }
+
+    let lines = vec![
+        format!("Uninstall verification code: {code}"),
+        format!("This code expires in {expires_minutes} minutes."),
+        format!("Account: {}", user.email),
+    ];
+    let content = templates::notification_email(
+        "NEXLOCK uninstall verification code",
+        "Someone requested to uninstall NEXLOCK from your Windows computer. Enter the code below to authorize uninstalling.",
+        &lines,
+        "If you did not start this uninstall, someone may have access to your computer. Do not share this code.",
+    );
+    let outcome = smtp::send_and_record(
+        core,
+        Some(user.id),
+        "uninstall_verification",
+        &user.email,
+        &content.subject,
+        &content.text,
+        &content.html,
+    );
+    Ok(EmailVerificationResult {
+        email_sent: outcome.sent,
+        send_error: outcome.error,
+        resend_in_seconds: settings.resend_cooldown_seconds,
+    })
+}
+
+fn verify_uninstall_email_code(core: &Core, code: &str) -> AppResult<()> {
+    use crate::security::email_tokens as et;
+
+    let normalized = et::normalize_email_code(code);
+    if !et::is_valid_code_shape(&normalized) {
+        return Err(AppError::Validation(
+            "Enter the 6-digit uninstall code sent to your email.".into(),
+        ));
+    }
+    let conn = core.db.lock();
+    let stored_hash = repo::get_raw(&conn, UNINSTALL_CODE_HASH_KEY)?
+        .ok_or_else(|| AppError::Unauthorized("Request an email verification code first.".into()))?;
+    let expires_at = repo::get_raw(&conn, UNINSTALL_CODE_EXPIRES_KEY)?.unwrap_or_default();
+    if is_expired(&expires_at) {
+        return Err(AppError::Unauthorized(
+            "That verification code has expired. Request a new one.".into(),
+        ));
+    }
+    let attempts = repo::get_i64(&conn, UNINSTALL_CODE_ATTEMPTS_KEY, 0);
+    if attempts >= UNINSTALL_CODE_MAX_ATTEMPTS {
+        return Err(AppError::RateLimited(
+            "Too many wrong email codes. Request a new code.".into(),
+        ));
+    }
+    let candidate = et::hash_email_code(core.vault.pepper(), &normalized);
+    if !et::constant_time_eq(&stored_hash, &candidate) {
+        let next = attempts + 1;
+        repo::set_i64(&conn, UNINSTALL_CODE_ATTEMPTS_KEY, next)?;
+        let left = (UNINSTALL_CODE_MAX_ATTEMPTS - next).max(0);
+        return Err(AppError::Unauthorized(format!(
+            "Incorrect email code. {left} attempt(s) remaining."
+        )));
+    }
+    // Single-use: clear stored code after successful verification.
+    let _ = repo::delete_raw(&conn, UNINSTALL_CODE_HASH_KEY);
+    let _ = repo::delete_raw(&conn, UNINSTALL_CODE_EXPIRES_KEY);
+    let _ = repo::delete_raw(&conn, UNINSTALL_CODE_ATTEMPTS_KEY);
+    let _ = repo::delete_raw(&conn, UNINSTALL_CODE_SENT_KEY);
+    Ok(())
+}
+
+/// Authorize uninstalling NEXLOCK:
+/// - No local account -> allow immediately.
+/// - Primary credential (password / PIN / Windows Hello) required.
+/// - If Google MFA is enabled -> valid TOTP or single-use recovery code required.
+/// - If `require_email_for_uninstall` is enabled AND SMTP is configured -> email code required.
+pub fn authorize_uninstall(
+    core: &Core,
+    method: &str,
+    credential: &str,
+    totp: Option<&str>,
+    recovery_code: Option<&str>,
+    email_code: Option<&str>,
+) -> AppResult<()> {
+    let has_account = { repo::get_user(&core.db.lock())?.is_some() };
+    if !has_account {
+        return Ok(());
+    }
+
+    let user = match authenticate_primary_ex(core, method, credential, "uninstall_auth", false) {
+        Ok(u) => u,
+        Err(e) => {
+            log_uninstall_event(core, None, "uninstall_denied", "warning", "Uninstall denied: primary authentication failed.");
+            return Err(e);
+        }
+    };
+
+    if mfa_service::is_enabled(core, user.id)? {
+        let rc = recovery_code.unwrap_or("").trim();
+        let tc = totp.unwrap_or("").trim();
+        let mfa_res = if !rc.is_empty() {
+            mfa_service::use_recovery_code(core, user.id, rc)
+        } else if !tc.is_empty() {
+            mfa_service::verify_totp(core, user.id, tc, "uninstall_auth")
+        } else {
+            Err(AppError::Unauthorized(
+                "Enter your Google Authenticator code (or a recovery code) to uninstall.".into(),
+            ))
+        };
+        if let Err(e) = mfa_res {
+            log_uninstall_event(core, Some(user.id), "uninstall_denied", "warning", "Uninstall denied: MFA verification failed.");
+            return Err(e);
+        }
+    }
+
+    let email_required_setting = {
+        let conn = core.db.lock();
+        repo::get_app_settings(&conn).require_email_for_uninstall
+    };
+    let email_required = email_required_setting && smtp_configured(core);
+    if email_required {
+        let code = email_code.unwrap_or("").trim();
+        if let Err(e) = verify_uninstall_email_code(core, code) {
+            log_uninstall_event(core, Some(user.id), "uninstall_denied", "warning", "Uninstall denied: email verification failed.");
+            return Err(e);
+        }
+    }
+
+    log_uninstall_event(
+        core,
+        Some(user.id),
+        "uninstall_authorized",
+        "warning",
+        "Uninstalling NEXLOCK was authorized.",
+    );
+    Ok(())
+}
+
+fn log_uninstall_event(core: &Core, user_id: Option<i64>, event_type: &str, severity: &str, desc: &str) {
+    let conn = core.db.lock();
+    let _ = repo::insert_event(
+        &conn,
+        &repo::NewEvent {
+            user_id,
+            event_type,
+            severity,
+            description: desc,
+            app_id: None,
+            metadata: None,
+        },
+    );
+}

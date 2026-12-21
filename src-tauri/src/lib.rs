@@ -29,6 +29,7 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const AGENT_TIMEOUT: Duration = Duration::from_secs(3);
 
 static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
+static UNINSTALL_AUTHORIZED: AtomicBool = AtomicBool::new(false);
 
 struct ActiveSession {
     token: String,
@@ -223,6 +224,71 @@ fn show_lock_prompt_window(app: &AppHandle) {
 
 fn parse_lock_prompt_args(args: &[String]) -> bool {
     args.iter().any(|a| a == "--lock-prompt")
+}
+
+fn parse_uninstall_auth_args(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--uninstall-auth")
+}
+
+fn show_uninstall_auth_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("uninstall-auth") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+    let _ = tauri::WebviewWindowBuilder::new(
+        app,
+        "uninstall-auth",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("Uninstall NEXLOCK - Verify identity")
+    .inner_size(430.0, 480.0)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .center()
+    .always_on_top(true)
+    .build();
+}
+
+#[tauri::command]
+fn uninstall_auth_info(state: State<'_, AppState>) -> CmdResult<UninstallAuthInfo> {
+    authentication_service::uninstall_auth_info(&state.core).map_err(err)
+}
+
+#[tauri::command]
+fn uninstall_send_email_code(state: State<'_, AppState>) -> CmdResult<EmailVerificationResult> {
+    authentication_service::send_uninstall_email_code(&state.core).map_err(err)
+}
+
+#[tauri::command]
+fn uninstall_verify(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    method: String,
+    credential: String,
+    totp: Option<String>,
+    recovery_code: Option<String>,
+    email_code: Option<String>,
+) -> CmdResult<()> {
+    authentication_service::authorize_uninstall(
+        &state.core,
+        &method,
+        &credential,
+        totp.as_deref(),
+        recovery_code.as_deref(),
+        email_code.as_deref(),
+    )
+    .map_err(err)?;
+    UNINSTALL_AUTHORIZED.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn uninstall_cancel(app: AppHandle) {
+    UNINSTALL_AUTHORIZED.store(false, Ordering::SeqCst);
+    app.exit(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1195,6 +1261,22 @@ fn intruder_captures() -> Vec<IntruderCapture> {
     Vec::new()
 }
 
+#[tauri::command]
+fn open_support_url() -> CmdResult<()> {
+    const URL: &str = "https://ko-fi.com/kagiyama";
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", URL])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Could not open browser: {e}"))?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // App setup
 // ---------------------------------------------------------------------------
@@ -1291,18 +1373,32 @@ pub fn run() {
 
     let args: Vec<String> = std::env::args().collect();
     let launched_as_prompt = parse_lock_prompt_args(&args);
+    let launched_as_uninstall_auth = parse_uninstall_auth_args(&args);
     let start_minimized = args.iter().any(|a| a == "--minimized");
 
+    // If uninstall auth was requested and no local account exists yet, allow immediately.
+    if launched_as_uninstall_auth {
+        let has_account = repo::get_user(&core.db.lock()).ok().flatten().is_some();
+        if !has_account {
+            std::process::exit(0);
+        }
+    }
+
     let single_instance_core = core.clone();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // Do NOT forward `--uninstall-auth` through single-instance to an existing
+    // `NEXLOCK.exe`, otherwise NSIS ExecWait would immediately return exit code 0.
+    if !launched_as_uninstall_auth {
+        builder = builder.plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
             let _ = &single_instance_core;
             if parse_lock_prompt_args(&argv) {
                 show_lock_prompt_window(app);
             } else {
                 show_main_window(app);
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         .manage(state)
@@ -1310,7 +1406,13 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             let handle = app.handle().clone();
 
-            if launched_as_prompt {
+            if launched_as_uninstall_auth {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.close();
+                }
+                show_uninstall_auth_window(&handle);
+                return Ok(());
+            } else if launched_as_prompt {
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.close();
                 }
@@ -1368,6 +1470,10 @@ pub fn run() {
             bootstrap,
             lockout_status,
             reset_lockout,
+            uninstall_auth_info,
+            uninstall_send_email_code,
+            uninstall_verify,
+            uninstall_cancel,
             login,
             logout,
             set_public_theme,
@@ -1463,12 +1569,13 @@ pub fn run() {
             cloud_inbox,
             system_info,
             intruder_captures,
+            open_support_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NEXLOCK")
         .run(move |app_handle, event| {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                if !launched_as_prompt && code.is_none() {
+                if !launched_as_prompt && !launched_as_uninstall_auth && code.is_none() {
                     let minimize = app_handle
                         .try_state::<AppState>()
                         .map(|s| repo::get_app_settings(&s.core.db.lock()).minimize_to_tray)
@@ -1479,4 +1586,7 @@ pub fn run() {
                 }
             }
         });
+    if launched_as_uninstall_auth && !UNINSTALL_AUTHORIZED.load(Ordering::SeqCst) {
+        std::process::exit(1);
+    }
 }

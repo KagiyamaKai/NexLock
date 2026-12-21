@@ -306,6 +306,7 @@ pub struct AppSettings {
     pub resend_cooldown_seconds: i64,
     pub require_mfa_for_unlock: bool,
     pub require_reauth_sensitive: bool,
+    pub require_email_for_uninstall: bool,
     pub intruder_capture_enabled: bool,
     pub intruder_capture_threshold: i64,
     pub intruder_retention_limit: i64,
@@ -330,6 +331,7 @@ impl Default for AppSettings {
             resend_cooldown_seconds: 60,
             require_mfa_for_unlock: false,
             require_reauth_sensitive: true,
+            require_email_for_uninstall: false,
             intruder_capture_enabled: false,
             intruder_capture_threshold: 5,
             intruder_retention_limit: 20,
@@ -346,6 +348,19 @@ pub struct PublicSettings {
     pub sidebar_collapsed: bool,
     pub reduce_animations: bool,
     pub language: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallAuthInfo {
+    pub has_account: bool,
+    pub email: Option<String>,
+    pub mfa_enabled: bool,
+    pub pin_enabled: bool,
+    pub hello_enabled: bool,
+    pub hello_available: bool,
+    pub email_required: bool,
+    pub smtp_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

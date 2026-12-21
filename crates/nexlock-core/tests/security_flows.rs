@@ -1047,3 +1047,87 @@ fn reset_lockout_with_totp_and_recovery_code() {
     let evs = repo::events_by_types(&core.db.lock(), &["auth_lockout_reset"], 5).unwrap();
     assert_eq!(evs.len(), 2);
 }
+
+#[test]
+fn uninstall_auth_requires_primary_mfa_and_optional_email() {
+    // 1. No local account -> allowed immediately.
+    let (empty_core, _mb) = test_core();
+    assert!(authentication_service::authorize_uninstall(&empty_core, "password", "", None, None, None).is_ok());
+
+    // 2. Account without MFA -> primary password required.
+    let (core, mailbox, uid) = verified_account();
+    assert!(authentication_service::authorize_uninstall(&core, "password", "Wrong-Pass-9!", None, None, None).is_err());
+    assert!(authentication_service::authorize_uninstall(&core, "password", TEST_PASSWORD, None, None, None).is_ok());
+
+    // 3. Enable MFA -> password alone refused; TOTP or recovery code accepted.
+    let (secret, codes) = enable_mfa(&core, uid);
+    assert!(authentication_service::authorize_uninstall(&core, "password", TEST_PASSWORD, None, None, None).is_err());
+    assert!(authentication_service::authorize_uninstall(
+        &core,
+        "password",
+        TEST_PASSWORD,
+        Some(&totp_code(&secret, 1)),
+        None,
+        None,
+    )
+    .is_ok());
+    assert!(authentication_service::authorize_uninstall(
+        &core,
+        "password",
+        TEST_PASSWORD,
+        None,
+        Some(&codes[0]),
+        None,
+    )
+    .is_ok());
+
+    // 4. Turn on optional email verification for uninstall -> code required.
+    {
+        let conn = core.db.lock();
+        let mut s = repo::get_app_settings(&conn);
+        s.require_email_for_uninstall = true;
+        repo::save_app_settings(&conn, &s).unwrap();
+    }
+    let info = authentication_service::uninstall_auth_info(&core).unwrap();
+    assert!(info.email_required);
+    reset_totp_replay(&core, uid);
+    assert!(authentication_service::authorize_uninstall(
+        &core,
+        "password",
+        TEST_PASSWORD,
+        Some(&totp_code(&secret, 0)),
+        None,
+        None,
+    )
+    .is_err());
+    mailbox.clear();
+    let sent = authentication_service::send_uninstall_email_code(&core).expect("send uninstall code");
+    assert!(sent.email_sent);
+    let email_code = mailbox.last_code();
+    let wrong_email = if email_code == "000000" { "111111" } else { "000000" };
+    reset_totp_replay(&core, uid);
+    assert!(authentication_service::authorize_uninstall(
+        &core,
+        "password",
+        TEST_PASSWORD,
+        Some(&totp_code(&secret, 0)),
+        None,
+        Some(wrong_email),
+    )
+    .is_err());
+    reset_totp_replay(&core, uid);
+    assert!(authentication_service::authorize_uninstall(
+        &core,
+        "password",
+        TEST_PASSWORD,
+        Some(&totp_code(&secret, 0)),
+        None,
+        Some(&email_code),
+    )
+    .is_ok());
+    // Event audit check.
+    let ok_evs = repo::events_by_types(&core.db.lock(), &["uninstall_authorized"], 10).unwrap();
+    let deny_evs = repo::events_by_types(&core.db.lock(), &["uninstall_denied"], 10).unwrap();
+    assert_eq!(ok_evs.len(), 4);
+    assert!(deny_evs.len() >= 3);
+}

@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capabilities for the NEXLOCK main and lock-prompt windows",
-  "windows": ["main", "lock-prompt"],
+  "description": "Capabilities for the NEXLOCK main, lock-prompt, and uninstall-auth windows",
+  "windows": ["main", "lock-prompt", "uninstall-auth"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

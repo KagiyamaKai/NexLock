@@ -46,6 +46,7 @@ import type {
   SyncQueueRow,
   SyncRunResult,
   SystemInfo,
+  UninstallAuthInfo,
   UnlockResult,
   VerifyEmailResult,
 } from "./types";
@@ -59,6 +60,23 @@ export const api = {
   lockoutStatus: () => call<number>("lockout_status"),
   resetLockout: (method: string, code: string) =>
     call<void>("reset_lockout", { method, code }),
+  uninstallAuthInfo: () => call<UninstallAuthInfo>("uninstall_auth_info"),
+  uninstallSendEmailCode: () => call<EmailVerificationResult>("uninstall_send_email_code"),
+  uninstallVerify: (
+    method: string,
+    credential: string,
+    totp?: string | null,
+    recoveryCode?: string | null,
+    emailCode?: string | null,
+  ) =>
+    call<void>("uninstall_verify", {
+      method,
+      credential,
+      totp: totp ?? null,
+      recoveryCode: recoveryCode ?? null,
+      emailCode: emailCode ?? null,
+    }),
+  uninstallCancel: () => call<void>("uninstall_cancel"),
   login: (method: string, credential: string, totp?: string | null) =>
     call<LoginResult>("login", { method, credential, totp: totp ?? null }),
   logout: () => call<void>("logout"),
@@ -209,6 +227,7 @@ export const api = {
   cloudInbox: (limit?: number) => call<CloudInboxItem[]>("cloud_inbox", { limit: limit ?? null }),
 
   systemInfo: () => call<SystemInfo>("system_info"),
+  openSupportUrl: () => call<void>("open_support_url"),
   appIconData: (appId: number) => call<string | null>("app_icon_data", { appId }),
   iconDataByPath: (iconPath: string) => call<string | null>("icon_data_by_path", { iconPath }),
 };

@@ -3,8 +3,10 @@ import {
   Bell,
   Check,
   Cloud,
+  ExternalLink,
   Eye,
   Globe,
+  Heart,
   Info,
   KeyRound,
   Laptop,
@@ -76,6 +78,7 @@ const SECURITY_KEYS: (keyof AppSettings)[] = [
   "resendCooldownSeconds",
   "requireMfaForUnlock",
   "requireReauthSensitive",
+  "requireEmailForUninstall",
   "intruderCaptureEnabled",
   "intruderCaptureThreshold",
   "intruderRetentionLimit",
@@ -543,6 +546,21 @@ export function Settings({
                   aria-label="Require re-authentication for sensitive changes"
                 />
               </SettingRow>
+              <SettingRow
+                title="Require email verification to uninstall"
+                description={
+                  bootstrap.smtpConfigured
+                    ? "Uninstalling already asks for your primary credential and Google Authenticator (if enabled). Turn this on to also require a 6-digit email code (needs internet)."
+                    : "Configure SMTP in Email & SMTP first. Uninstalling still requires your primary credential and Google Authenticator offline."
+                }
+              >
+                <Switch
+                  checked={settings.requireEmailForUninstall}
+                  disabled={!bootstrap.smtpConfigured && !settings.requireEmailForUninstall}
+                  onCheckedChange={(v) => patched("requireEmailForUninstall", v)}
+                  aria-label="Require email verification to uninstall"
+                />
+              </SettingRow>
 
               <div className="mt-2 rounded-lg border border-border bg-surface-muted px-3.5 py-3">
                 <div className="flex items-start gap-2.5">
@@ -997,6 +1015,25 @@ function AboutCard() {
               <li>Email delivery depends on your SMTP provider; verification and recovery need email configured.</li>
             </ul>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-muted px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <Heart className="h-4 w-4 shrink-0 text-accent" />
+            <div>
+              <div className="text-[13px] font-medium text-foreground">Support NEXLOCK</div>
+              <div className="text-[12px] text-muted-foreground">
+                Enjoying NEXLOCK? You can support ongoing development on Ko-fi.
+              </div>
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void api.openSupportUrl().catch((e) => toast.error(errorMessage(e)))}
+          >
+            Support me on Ko-fi <ExternalLink className="h-3.5 w-3.5" />
+          </Button>
         </div>
 
         <div className="text-[12px] text-muted-foreground">

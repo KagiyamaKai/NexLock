@@ -521,6 +521,14 @@ results and pending verification items.
 
 ---
 
+## Support
+
+If you find NEXLOCK useful, you can support development on Ko-fi:
+
+[Support me on Ko-fi](https://ko-fi.com/kagiyama)
+
+---
+
 ## License
 
 MIT

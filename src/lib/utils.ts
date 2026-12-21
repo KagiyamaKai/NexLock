@@ -67,6 +67,8 @@ const EVENT_LABELS: Record<string, string> = {
   login_failed: "Unlock failed",
   auth_locked_out: "Authentication locked out",
   auth_lockout_reset: "Lockout timer reset",
+  uninstall_authorized: "Uninstall authorized",
+  uninstall_denied: "Uninstall denied",
   password_changed: "Password changed",
   password_reset_completed: "Password reset completed",
   pin_set: "PIN set",

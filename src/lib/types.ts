@@ -6,6 +6,17 @@ export interface PublicSettings {
   language: string;
 }
 
+export interface UninstallAuthInfo {
+  hasAccount: boolean;
+  email: string | null;
+  mfaEnabled: boolean;
+  pinEnabled: boolean;
+  helloEnabled: boolean;
+  helloAvailable: boolean;
+  emailRequired: boolean;
+  smtpConfigured: boolean;
+}
+
 export interface BootstrapState {
   hasAccount: boolean;
   email: string | null;
@@ -184,6 +195,7 @@ export interface AppSettings {
   resendCooldownSeconds: number;
   requireMfaForUnlock: boolean;
   requireReauthSensitive: boolean;
+  requireEmailForUninstall: boolean;
   intruderCaptureEnabled: boolean;
   intruderCaptureThreshold: number;
   intruderRetentionLimit: number;

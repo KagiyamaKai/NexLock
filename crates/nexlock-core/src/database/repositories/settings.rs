@@ -74,6 +74,7 @@ pub fn get_app_settings(conn: &Connection) -> AppSettings {
         resend_cooldown_seconds: get_i64(conn, "resend_cooldown_seconds", d.resend_cooldown_seconds).clamp(30, 300),
         require_mfa_for_unlock: get_bool(conn, "require_mfa_for_unlock", d.require_mfa_for_unlock),
         require_reauth_sensitive: get_bool(conn, "require_reauth_sensitive", d.require_reauth_sensitive),
+        require_email_for_uninstall: get_bool(conn, "require_email_for_uninstall", d.require_email_for_uninstall),
         intruder_capture_enabled: get_bool(conn, "intruder_capture_enabled", d.intruder_capture_enabled),
         intruder_capture_threshold: get_i64(conn, "intruder_capture_threshold", d.intruder_capture_threshold).clamp(1, 20),
         intruder_retention_limit: get_i64(conn, "intruder_retention_limit", d.intruder_retention_limit).clamp(1, 100),
@@ -98,6 +99,7 @@ pub fn save_app_settings(conn: &Connection, s: &AppSettings) -> AppResult<()> {
     set_i64(conn, "resend_cooldown_seconds", s.resend_cooldown_seconds)?;
     set_bool(conn, "require_mfa_for_unlock", s.require_mfa_for_unlock)?;
     set_bool(conn, "require_reauth_sensitive", s.require_reauth_sensitive)?;
+    set_bool(conn, "require_email_for_uninstall", s.require_email_for_uninstall)?;
     set_bool(conn, "intruder_capture_enabled", s.intruder_capture_enabled)?;
     set_i64(conn, "intruder_capture_threshold", s.intruder_capture_threshold)?;
     set_i64(conn, "intruder_retention_limit", s.intruder_retention_limit)?;

@@ -51,6 +51,8 @@ pub const EVENT_TYPES: &[&str] = &[
     "cloud_sign_in",
     "cloud_sign_out",
     "cloud_sync",
+    "uninstall_authorized",
+    "uninstall_denied",
 ];
 
 pub const SEVERITIES: &[&str] = &["info", "warning", "critical"];

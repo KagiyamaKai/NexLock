@@ -18,6 +18,7 @@ import { UnlockScreen } from "@/screens/Unlock";
 import { Onboarding } from "@/screens/Onboarding";
 import { RecoveryScreen } from "@/screens/Recovery";
 import { LockPrompt } from "@/screens/LockPrompt";
+import { UninstallAuth } from "@/screens/UninstallAuth";
 import { Dashboard } from "@/screens/Dashboard";
 import { Applications } from "@/screens/Applications";
 import { Protection } from "@/screens/Protection";
@@ -43,6 +44,14 @@ type View = "loading" | "onboarding" | "verify" | "unlock" | "recovery" | "main"
 function isLockPromptWindow(): boolean {
   try {
     return getCurrentWindow().label === "lock-prompt";
+  } catch {
+    return false;
+  }
+}
+
+function isUninstallAuthWindow(): boolean {
+  try {
+    return getCurrentWindow().label === "uninstall-auth";
   } catch {
     return false;
   }
@@ -466,5 +475,6 @@ function MainApp() {
 
 export default function App() {
   if (isLockPromptWindow()) return <LockPrompt />;
+  if (isUninstallAuthWindow()) return <UninstallAuth />;
   return <MainApp />;
 }
