@@ -380,6 +380,129 @@ pub fn validate_schedule(raw: &str) -> AppResult<()> {
     Ok(())
 }
 
+fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.trim().split_once(':')?;
+    let h: u32 = h.parse().ok()?;
+    let m: u32 = m.parse().ok()?;
+    if h < 24 && m < 60 {
+        Some(h * 60 + m)
+    } else {
+        None
+    }
+}
+
+/// Evaluate whether a rule's JSON schedule (`{ "days": [0..6], "windows": [["HH:MM","HH:MM"]] }`)
+/// is active at `now` (local wall-clock time; `0 = Sunday .. 6 = Saturday`).
+/// Empty/missing schedules return `true` (always active). Unparseable JSON fails secure (`true`).
+pub fn schedule_active_at(schedule: Option<&str>, now: chrono::DateTime<chrono::Local>) -> bool {
+    use chrono::Timelike;
+    let Some(raw) = schedule.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return true;
+    };
+    let Some(obj) = value.as_object() else {
+        return true;
+    };
+
+    let day_now = now.date_naive();
+    let weekday = chrono::Datelike::weekday(&day_now).num_days_from_sunday() as i64;
+    let prev_weekday = (weekday + 6) % 7;
+    let mins = now.hour() * 60 + now.minute();
+
+    let allowed_days: Option<Vec<i64>> = obj.get("days").and_then(|v| v.as_array()).map(|arr| {
+        arr.iter()
+            .filter_map(|x| x.as_i64())
+            .filter(|n| (0..=6).contains(n))
+            .collect()
+    });
+    let day_allowed = |d: i64| match &allowed_days {
+        Some(list) if !list.is_empty() => list.contains(&d),
+        _ => true,
+    };
+
+    let windows: Vec<(u32, u32)> = obj
+        .get("windows")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|w| {
+                    let pair = w.as_array().filter(|p| p.len() == 2)?;
+                    Some((parse_hhmm(pair[0].as_str()?)?, parse_hhmm(pair[1].as_str()?)?))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if windows.is_empty() {
+        return day_allowed(weekday);
+    }
+
+    for (start, end) in windows {
+        if start == end {
+            // Equal start/end means the whole 24-hour day.
+            if day_allowed(weekday) {
+                return true;
+            }
+        } else if start < end {
+            if day_allowed(weekday) && mins >= start && mins < end {
+                return true;
+            }
+        } else {
+            // Overnight window (e.g. 22:00 -> 06:00): after `start` belongs to
+            // today's weekday; before `end` belongs to yesterday's weekday.
+            if (mins >= start && day_allowed(weekday)) || (mins < end && day_allowed(prev_weekday)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Evaluate whether a rule's JSON schedule is active right now (local time).
+pub fn schedule_active(schedule: Option<&str>) -> bool {
+    schedule_active_at(schedule, chrono::Local::now())
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn local(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> chrono::DateTime<chrono::Local> {
+        chrono::Local.with_ymd_and_hms(y, mo, d, h, mi, 0).single().unwrap()
+    }
+
+    #[test]
+    fn schedule_evaluation_covers_days_windows_and_overnight() {
+        // None / empty / invalid -> fail-secure (always active).
+        let mon_10 = local(2026, 12, 21, 10, 0); // Monday = 1
+        assert!(schedule_active_at(None, mon_10));
+        assert!(schedule_active_at(Some(""), mon_10));
+        assert!(schedule_active_at(Some("{bad"), mon_10));
+
+        let work = r#"{"days":[1,2,3,4,5],"windows":[["09:00","17:00"]]}"#;
+        assert!(schedule_active_at(Some(work), local(2026, 12, 21, 9, 0)));
+        assert!(schedule_active_at(Some(work), local(2026, 12, 21, 16, 59)));
+        assert!(!schedule_active_at(Some(work), local(2026, 12, 21, 17, 0)));
+        assert!(!schedule_active_at(Some(work), local(2026, 12, 21, 8, 59)));
+        assert!(!schedule_active_at(Some(work), local(2026, 12, 20, 10, 0))); // Sunday = 0
+
+        // Overnight window: Mon 22:00 -> Tue 06:00
+        let night = r#"{"days":[1],"windows":[["22:00","06:00"]]}"#;
+        assert!(schedule_active_at(Some(night), local(2026, 12, 21, 23, 0))); // Mon night
+        assert!(schedule_active_at(Some(night), local(2026, 12, 22, 5, 30))); // Tue early AM
+        assert!(!schedule_active_at(Some(night), local(2026, 12, 22, 6, 0))); // Tue 06:00 ended
+        assert!(!schedule_active_at(Some(night), local(2026, 12, 22, 23, 0))); // Tue night not in days
+
+        // Days only (no windows)
+        let days_only = r#"{"days":[0,6]}"#;
+        assert!(schedule_active_at(Some(days_only), local(2026, 12, 20, 12, 0)));
+        assert!(!schedule_active_at(Some(days_only), local(2026, 12, 21, 12, 0)));
+    }
+}
+
 pub fn get_app_rule(core: &Core, app_id: i64, profile_id: Option<i64>) -> AppResult<AppRule> {
     let conn = core.db.lock();
     let pid = match profile_id {

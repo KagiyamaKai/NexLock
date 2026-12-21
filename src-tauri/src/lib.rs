@@ -33,7 +33,6 @@ static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 struct ActiveSession {
     token: String,
     user_id: i64,
-    email: String,
 }
 
 pub struct AppState {
@@ -70,12 +69,8 @@ impl AppState {
         Some(valid.0.id)
     }
 
-    fn set_session(&self, token: String, user_id: i64, email: String) {
-        *self.session.lock().unwrap() = Some(ActiveSession {
-            token,
-            user_id,
-            email,
-        });
+    fn set_session(&self, token: String, user_id: i64, _email: String) {
+        *self.session.lock().unwrap() = Some(ActiveSession { token, user_id });
     }
 
     fn clear_session(&self) {

@@ -19,8 +19,8 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use nexlock_core::database::models::*;
 use nexlock_core::database::repositories as repo;
@@ -28,17 +28,32 @@ use nexlock_core::ipc::{pipe, AgentRequest, AgentResponse};
 use nexlock_core::security::rate_limiter;
 use nexlock_core::services::{authentication_service, mfa_service, protection_service};
 use nexlock_core::util;
-use nexlock_core::windows::{process_monitor, startup, windows_hello};
+use nexlock_core::windows::{file_info, process_monitor, startup, windows_hello};
 use nexlock_core::Core;
 
 use windows::core::w;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+    TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_HOTKEY,
+    WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK,
+};
 
 const POLL_INTERVAL_MS: u64 = 100;
 const RELOAD_INTERVAL_SECS: u64 = 2;
 const PROMPT_TIMEOUT_SECS: u64 = 180;
 const FAILURE_LOG_THROTTLE_SECS: u64 = 60;
+const INTEGRITY_CHECK_INTERVAL_SECS: u64 = 300;
+const SLEEP_GAP_SECS: i64 = 15;
+const HOTKEY_LOCK_ALL_ID: i32 = 1;
+
+static SYSTEM_LISTENER_AGENT: OnceLock<Arc<Agent>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 struct AppGuard {
@@ -47,6 +62,8 @@ struct AppGuard {
     exe_path: String,
     exe_name: String,
     normalized_path: String,
+    exe_sha256: Option<String>,
+    path_verified: bool,
     rule: AppRule,
 }
 
@@ -70,6 +87,7 @@ struct MemState {
     pending: Option<PendingPrompt>,
     unlocked: HashMap<i64, UnlockedApp>,
     failure_log: HashMap<u32, Instant>,
+    integrity_checked_at: HashMap<i64, Instant>,
 }
 
 struct Agent {
@@ -98,6 +116,7 @@ fn main() {
             pending: None,
             unlocked: HashMap::new(),
             failure_log: HashMap::new(),
+            integrity_checked_at: HashMap::new(),
         }),
         elevated: process_monitor::is_elevated(),
         reload_requested: AtomicBool::new(false),
@@ -109,8 +128,93 @@ fn main() {
     let pipe_agent = agent.clone();
     let _ = pipe::serve(move |req| handle_request(&pipe_agent, req));
 
+    // Global Ctrl+Alt+L Lock-All hotkey + Win+L (WTS_SESSION_LOCK) listener.
+    spawn_system_listener(agent.clone());
+
     // Monitor loop on the main thread.
     monitor_loop(agent);
+}
+
+unsafe extern "system" fn system_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_HOTKEY if wparam.0 as i32 == HOTKEY_LOCK_ALL_ID => {
+            if let Some(agent) = SYSTEM_LISTENER_AGENT.get() {
+                lock_all_with_reason(agent, "Global hotkey Ctrl+Alt+L");
+            }
+            LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE if wparam.0 as u32 == WTS_SESSION_LOCK => {
+            if let Some(agent) = SYSTEM_LISTENER_AGENT.get() {
+                let has_state = {
+                    let mem = agent.mem.lock().unwrap();
+                    !mem.unlocked.is_empty() || mem.pending.is_some()
+                };
+                if has_state {
+                    lock_all_with_reason(agent, "Windows session locked");
+                }
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn spawn_system_listener(agent: Arc<Agent>) {
+    let _ = SYSTEM_LISTENER_AGENT.set(agent);
+    let _ = std::thread::Builder::new()
+        .name("nexlock-agent-events".into())
+        .spawn(|| unsafe {
+            let class_name = w!("NEXLOCK_Agent_Events");
+            let hinstance = GetModuleHandleW(None).unwrap_or_default();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(system_wndproc),
+                hInstance: hinstance.into(),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                class_name,
+                w!("NEXLOCK Agent"),
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                Some(hinstance.into()),
+                None,
+            );
+            if let Ok(hwnd) = hwnd {
+                let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+                let _ = RegisterHotKey(
+                    Some(hwnd),
+                    HOTKEY_LOCK_ALL_ID,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    b'L' as u32,
+                );
+            } else {
+                // Fall back to thread-associated hotkey if the message window failed.
+                let _ = RegisterHotKey(
+                    None,
+                    HOTKEY_LOCK_ALL_ID,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    b'L' as u32,
+                );
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
 }
 
 fn acquire_single_instance_mutex() -> Option<HANDLE> {
@@ -144,27 +248,87 @@ fn reload_apps(agent: &Agent) {
                 exe_path: a.exe_path,
                 exe_name: a.exe_name.to_lowercase(),
                 normalized_path,
+                exe_sha256: a.exe_sha256,
+                path_verified: a.path_verified,
                 rule,
             }
         })
         .collect();
-    let mut mem = agent.mem.lock().unwrap();
-    mem.apps = guards;
-    let ids: HashSet<i64> = mem.apps.iter().map(|a| a.app_id).collect();
-    mem.unlocked.retain(|id, _| ids.contains(id));
-    if let Some(p) = &mem.pending {
-        if !ids.contains(&p.app_id) {
-            mem.pending = None;
+
+    // Check SHA-256 integrity for newly added apps or once every 5 minutes.
+    let due_checks: Vec<(i64, String, String, String, bool)> = {
+        let mut mem = agent.mem.lock().unwrap();
+        let active_ids: HashSet<i64> = guards.iter().map(|g| g.app_id).collect();
+        mem.integrity_checked_at.retain(|id, _| active_ids.contains(id));
+        let mut due = Vec::new();
+        for g in &guards {
+            let Some(expected) = g.exe_sha256.clone() else { continue };
+            let should_check = match mem.integrity_checked_at.get(&g.app_id) {
+                Some(t) => t.elapsed() >= Duration::from_secs(INTEGRITY_CHECK_INTERVAL_SECS),
+                None => true,
+            };
+            if should_check {
+                mem.integrity_checked_at.insert(g.app_id, Instant::now());
+                due.push((g.app_id, g.app_name.clone(), g.exe_path.clone(), expected, g.path_verified));
+            }
+        }
+        mem.apps = guards;
+        mem.unlocked.retain(|id, _| active_ids.contains(id));
+        if let Some(p) = &mem.pending {
+            if !active_ids.contains(&p.app_id) {
+                mem.pending = None;
+            }
+        }
+        due
+    };
+
+    for (app_id, app_name, exe_path, expected_sha, was_verified) in due_checks {
+        let actual_sha = file_info::sha256_file(&exe_path);
+        let ok = actual_sha
+            .as_deref()
+            .map(|h| h.eq_ignore_ascii_case(&expected_sha))
+            .unwrap_or(false);
+        if ok != was_verified {
+            let conn = agent.core.db.lock();
+            let _ = repo::set_app_lock_flags(&conn, app_id, true, Some(ok));
+            drop(conn);
+            if !ok {
+                let reason = if actual_sha.is_none() {
+                    "executable could not be read"
+                } else {
+                    "executable SHA-256 changed since it was protected (app updated or replaced)"
+                };
+                let desc = format!("Path verification failed for {app_name}: {reason}.");
+                log_event(&agent.core, "path_verification_failed", "warning", &desc, Some(app_id), None);
+            }
         }
     }
 }
 
 fn monitor_loop(agent: Arc<Agent>) {
     let mut last_reload = Instant::now();
+    let mut last_mono = Instant::now();
+    let mut last_wall = SystemTime::now();
     loop {
         std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
 
         let now = Instant::now();
+        let wall_now = SystemTime::now();
+        // Detect system sleep/hibernate resume via wall-clock vs monotonic drift.
+        let mono_secs = now.duration_since(last_mono).as_secs() as i64;
+        let wall_secs = wall_now
+            .duration_since(last_wall)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(mono_secs);
+        last_mono = now;
+        last_wall = wall_now;
+        if wall_secs - mono_secs >= SLEEP_GAP_SECS {
+            let has_unlocked = !agent.mem.lock().unwrap().unlocked.is_empty();
+            if has_unlocked {
+                lock_all_with_reason(&agent, "Windows resumed from sleep");
+            }
+        }
+
         if agent.reload_requested.swap(false, Ordering::SeqCst)
             || now.duration_since(last_reload) >= Duration::from_secs(RELOAD_INTERVAL_SECS)
         {
@@ -225,6 +389,13 @@ fn monitor_loop(agent: Arc<Agent>) {
         let mut first_blocked: Option<(AppGuard, u32)> = None;
         let mut prompt_app_seen = false;
         for guard in &apps {
+            // Respect per-app `require_auth_on_launch` and `schedule` rules.
+            if !guard.rule.require_auth_on_launch {
+                continue;
+            }
+            if !protection_service::schedule_active(guard.rule.schedule.as_deref()) {
+                continue;
+            }
             let Some(pids) = matching_pids.get(&guard.app_id) else {
                 continue;
             };
@@ -656,6 +827,10 @@ fn submit_unlock(agent: &Arc<Agent>, request_id: &str, method: &str, credential:
 }
 
 fn lock_all(agent: &Arc<Agent>) {
+    lock_all_with_reason(agent, "Lock all");
+}
+
+fn lock_all_with_reason(agent: &Arc<Agent>, reason: &str) {
     let apps = { agent.mem.lock().unwrap().apps.clone() };
     if apps.is_empty() {
         return;
@@ -682,6 +857,6 @@ fn lock_all(agent: &Arc<Agent>) {
         mem.unlocked.clear();
         mem.pending = None;
     }
-    let desc = format!("Lock all: {terminated} protected process(es) were closed and unlocks were cleared.");
+    let desc = format!("{reason}: {terminated} protected process(es) were closed and unlocks were cleared.");
     log_event(&agent.core, "lock_all", "info", &desc, None, None);
 }

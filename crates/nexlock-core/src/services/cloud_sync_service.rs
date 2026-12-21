@@ -101,7 +101,7 @@ fn resolve_server_url(core: &Core, override_url: Option<&str>) -> AppResult<Stri
 }
 
 fn device_id(core: &Core) -> String {
-    let mut conn = core.db.lock();
+    let conn = core.db.lock();
     if let Some(id) = setting(&conn, DEVICE_ID_KEY) {
         return id;
     }
@@ -240,7 +240,7 @@ fn api_post<T: serde::de::DeserializeOwned>(
 // ---------------------------------------------------------------------------
 
 fn store_auth(core: &Core, server_url: &str, auth: &AuthResponse) -> AppResult<()> {
-    let mut conn = core.db.lock();
+    let conn = core.db.lock();
     encrypt_setting(core, &conn, ACCESS_TOKEN_KEY, &auth.access_token)?;
     encrypt_setting(core, &conn, REFRESH_TOKEN_KEY, &auth.refresh_token)?;
     repo::set_raw(&conn, ACCESS_EXPIRES_KEY, &now_plus_secs(auth.expires_in_seconds.max(30) - 30))?;
@@ -326,7 +326,7 @@ pub fn set_server_url(core: &Core, raw_url: &str) -> AppResult<CloudSyncStatus> 
 fn finish_sign_in(core: &Core, server_url: &str, auth: AuthResponse) -> AppResult<CloudSignInResult> {
     store_auth(core, server_url, &auth)?;
     {
-        let mut conn = core.db.lock();
+        let conn = core.db.lock();
         repo::clear_backoff(&conn)?;
         repo::delete_raw(&conn, LAST_ERROR_KEY)?;
         repo::set_bool(&conn, ONLINE_KEY, true)?;
@@ -406,7 +406,7 @@ pub fn register(core: &Core, creds: &CloudCredentials) -> AppResult<CloudSignInR
 pub fn sign_out(core: &Core) -> AppResult<CloudSyncStatus> {
     clear_tokens(core)?;
     {
-        let mut conn = core.db.lock();
+        let conn = core.db.lock();
         repo::set_bool(&conn, ONLINE_KEY, true)?;
         repo::delete_raw(&conn, BACKOFF_KEY)?;
         repo::delete_raw(&conn, LAST_ERROR_KEY)?;
@@ -581,7 +581,7 @@ pub fn sync_now(core: &Core, force: bool) -> SyncRunResult {
                 let now = now_iso();
                 let mut progressed = 0usize;
                 {
-                    let mut conn = core.db.lock();
+                    let conn = core.db.lock();
                     for row in &due {
                         match ack_by_id.get(row.event_id.as_str()) {
                             Some(ack) if ack.status == "accepted" || ack.status == "duplicate" => {
