@@ -191,6 +191,6 @@ optional cloud backend) - verification / packaging in progress**
 | `cloud_live` integration test (desktop core -> backend -> Neon) | Pass: 1 test in 10.00s (re-verified; 4 test accounts pruned) |
 | Desktop debug build (`cargo build -p nexlock -p nexlock-agent`) | Pass (note: standalone exe requires `--features nexlock/custom-protocol`) |
 | Desktop release build (`cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol`) | Pass (embedded UI, `NEXLOCK.exe` ~7.1 MB, `nexlock-agent.exe` ~2.9 MB) |
-| Windows NSIS installer (`npm run tauri -- build --bundles nsis`) | Pass (`NEXLOCK_0.1.0_x64-setup.exe`, 3.25 MB; UAC elevation + encrypted intruder webcam capture) |
+| Windows NSIS installer (`npm run tauri -- build --bundles nsis`) | Pass (`NEXLOCK_0.1.0_x64-setup.exe`, 3.29 MB; UAC elevation, encrypted intruder webcam capture, `200 ms` dual watchdog, and `NEXLOCKGuard` Windows Service) |
 | Release runtime smoke test & memory footprint | Pass: `0` WebView2 idle in tray (**47.3 MB** RAM / **10.5 MB** private); `--minimized` **43.1 MB** RAM / **8.6 MB** private; `ping`/`status` OK |
 | Local SMTP seeding (`nexlock_setup.exe seed-smtp` / `smtp-status` in real profile) | Pass (`source=custom`, encrypted); real email send pending |
