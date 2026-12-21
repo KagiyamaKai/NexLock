@@ -1214,6 +1214,26 @@ fn parse_deep_link(url: &str) -> Option<(String, String)> {
     Some((kind, token))
 }
 
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return;
+    }
+    let _ = tauri::WebviewWindowBuilder::new(
+        app,
+        "main",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("NEXLOCK")
+    .inner_size(1180.0, 760.0)
+    .min_inner_size(960.0, 640.0)
+    .center()
+    .resizable(true)
+    .build();
+}
+
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -1232,11 +1252,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
+                show_main_window(app);
             }
             "lock_all" => {
                 if let Some(state) = app.try_state::<AppState>() {
@@ -1257,11 +1273,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             } = event
             {
                 let app = tray.app_handle();
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
+                show_main_window(app);
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -1290,10 +1302,8 @@ pub fn run() {
             let _ = &single_instance_core;
             if parse_lock_prompt_args(&argv) {
                 show_lock_prompt_window(app);
-            } else if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
+            } else {
+                show_main_window(app);
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -1310,23 +1320,11 @@ pub fn run() {
                 show_lock_prompt_window(&handle);
             } else {
                 build_tray(app)?;
-                // Minimize to tray on close unless disabled in settings.
-                if let Some(main) = app.get_webview_window("main") {
-                    let core_for_close = core.clone();
-                    let app_for_close = handle.clone();
-                    main.on_window_event(move |event| {
-                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                            let minimize = repo::get_app_settings(&core_for_close.db.lock())
-                                .minimize_to_tray;
-                            if minimize {
-                                api.prevent_close();
-                                if let Some(win) = app_for_close.get_webview_window("main") {
-                                    let _ = win.hide();
-                                }
-                            }
-                        }
-                    });
-                }
+                // Let closing the `main` window destroy its WebView2 instance
+                // to release ~200-360 MB of RAM while idle in the tray.
+                // `RunEvent::ExitRequested` keeps the tray shell alive when
+                // `minimize_to_tray` is enabled, and clicking the tray icon
+                // recreates `main` on demand via `show_main_window`.
             }
 
             // Deep links (nexlock://...)
@@ -1461,6 +1459,19 @@ pub fn run() {
             system_info,
             intruder_captures,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running NEXLOCK");
+        .build(tauri::generate_context!())
+        .expect("error while building NEXLOCK")
+        .run(move |app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if !launched_as_prompt && code.is_none() {
+                    let minimize = app_handle
+                        .try_state::<AppState>()
+                        .map(|s| repo::get_app_settings(&s.core.db.lock()).minimize_to_tray)
+                        .unwrap_or(false);
+                    if minimize {
+                        api.prevent_exit();
+                    }
+                }
+            }
+        });
 }
