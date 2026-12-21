@@ -1289,7 +1289,9 @@ pub fn run() {
     };
     let state = AppState::new(core.clone());
 
-    let launched_as_prompt = parse_lock_prompt_args(&std::env::args().collect::<Vec<_>>());
+    let args: Vec<String> = std::env::args().collect();
+    let launched_as_prompt = parse_lock_prompt_args(&args);
+    let start_minimized = args.iter().any(|a| a == "--minimized");
 
     let single_instance_core = core.clone();
     tauri::Builder::default()
@@ -1315,6 +1317,14 @@ pub fn run() {
                 show_lock_prompt_window(&handle);
             } else {
                 build_tray(app)?;
+                // When auto-started by Windows with `--minimized`, close the
+                // initial WebView2 immediately so NEXLOCK boots silently in
+                // the tray at ~10.5 MB private RAM while the agent protects apps.
+                if start_minimized {
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.close();
+                    }
+                }
                 // Let closing the `main` window destroy its WebView2 instance
                 // to release ~200-360 MB of RAM while idle in the tray.
                 // `RunEvent::ExitRequested` keeps the tray shell alive when
@@ -1463,7 +1473,7 @@ pub fn run() {
                         .try_state::<AppState>()
                         .map(|s| repo::get_app_settings(&s.core.db.lock()).minimize_to_tray)
                         .unwrap_or(false);
-                    if minimize {
+                    if minimize || start_minimized {
                         api.prevent_exit();
                     }
                 }

@@ -20,7 +20,8 @@ fn quote(path: &Path) -> String {
 
 pub fn set_start_with_windows(enabled: bool, ui_exe: &Path) -> AppResult<()> {
     if enabled {
-        registry::set_string(HKEY_CURRENT_USER, RUN_KEY, UI_VALUE, Some(&quote(ui_exe)))
+        let cmd = format!("{} --minimized", quote(ui_exe));
+        registry::set_string(HKEY_CURRENT_USER, RUN_KEY, UI_VALUE, Some(&cmd))
     } else {
         registry::set_string(HKEY_CURRENT_USER, RUN_KEY, UI_VALUE, None)
     }

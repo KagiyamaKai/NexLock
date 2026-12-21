@@ -263,8 +263,14 @@ Build outputs:
 Keep both executables in the **same directory**; the shell launches
 `nexlock-agent.exe` from its own folder (override with `NEXLOCK_AGENT_EXE`).
 
-You can also use the Tauri CLI (`npm run tauri build` / `npm run tauri dev`),
-which rebuilds the frontend automatically.
+You can also use the Tauri CLI to build the Windows NSIS installer (bundles
+`NEXLOCK.exe` + `nexlock-agent.exe` together and enables silent `--minimized`
+auto-run on Windows sign-in):
+
+```powershell
+npm run tauri -- build --bundles nsis
+# Output: target\release\bundle\nsis\NEXLOCK_0.1.0_x64-setup.exe (~3 MB)
+```
 
 ### Run the app
 

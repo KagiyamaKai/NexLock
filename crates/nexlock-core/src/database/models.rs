@@ -320,7 +320,7 @@ impl Default for AppSettings {
             reduce_animations: false,
             language: "en".into(),
             default_page: "dashboard".into(),
-            start_with_windows: false,
+            start_with_windows: true,
             minimize_to_tray: true,
             session_timeout_minutes: 30,
             failed_attempt_limit: 5,
