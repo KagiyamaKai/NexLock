@@ -21,6 +21,7 @@ no emojis, Lucide icons only).
 ## Table of contents
 
 - [Features](#features)
+- [Memory footprint](#memory-footprint)
 - [Offline-first design](#offline-first-design)
 - [Screens](#screens)
 - [Repository layout](#repository-layout)
@@ -61,7 +62,9 @@ no emojis, Lucide icons only).
 - Per-action re-authentication matrix for sensitive operations (disabling
   MFA, replacing the authenticator, regenerating recovery codes, removing the
   PIN, changing protection rules, pausing protection, ...).
-- Lockout with remaining attempts, session timeout, session list and revoke.
+- Lockout with real-time countdown and remaining attempts; reset an active
+  lockout offline using Google Authenticator, a single-use recovery code, or
+  Windows Hello; session timeout, session list and revoke.
 - Email verification/recovery deep links (`nexlock://...`) with manual code
   entry as fallback.
 
@@ -75,15 +78,26 @@ no emojis, Lucide icons only).
 - Protected apps are matched by **full canonical executable path** (never by
   name alone); unmatched processes are never terminated.
 - Background **agent** (`nexlock-agent.exe`) polls running processes with
-  Toolhelp32 (~100 ms), terminates a protected app on launch, and asks the
-  desktop shell to show a compact 420x380 **lock prompt**. The agent verifies
-  credentials itself over a local named pipe (`nexlock-agent-v1`).
-- Relaunches the application after successful authentication and keeps it
-  unlocked until it exits, the lock-after-inactivity/timeout rule fires, or
-  "Lock all" is used.
+  Toolhelp32 (~100 ms), terminates all PIDs of a locked app on launch (even
+  while a prompt is pending or during lockout), and asks the desktop shell to
+  show a compact 420x380 **lock prompt**. The agent verifies credentials itself
+  over a local named pipe (`nexlock-agent-v1`).
+- Relaunches the application after successful authentication and keeps all of
+  its processes (including multi-process browsers like Brave/Chrome) unlocked
+  until all windows exit, the lock-after-inactivity/timeout rule fires,
+  Windows locks (`Win+L`) or resumes from sleep, **`Ctrl+Alt+L`** is pressed,
+  or "Lock all" is used.
+- Enforces per-app rules in the agent: **schedules** (weekdays + `HH:MM`
+  windows including overnight), `require_auth_on_launch`, inactivity/timeout
+  relock, and periodic **SHA-256 tamper verification** (`path_verified`).
+- Global **`Ctrl+Alt+L`** hotkey (works even with the UI closed to tray) to
+  lock all protected applications immediately.
 - **Profiles** (Default, Work, Guest) with separate rule sets, per-app rules
   (require auth on launch / after Windows startup, lock after inactivity,
   lock after timeout, schedule, note), and a Guest mode.
+- Closing the main window with **Minimize to tray** enabled destroys the
+  WebView2 instance (releasing ~350 MB RAM) and recreates it on demand from
+  the tray icon.
 - Optional **start agent with Windows** (HKCU Run) and optional **elevated
   agent task** (Task Scheduler, requires administrator approval) to cover
   elevated applications.
@@ -132,6 +146,20 @@ When cloud sync is enabled:
 - Signing out disables sync and keeps the pending queue.
 - A small **"Cloud offline - changes queued"** indicator appears in the
   sidebar only while signed in and unreachable. It never blocks local use.
+
+---
+
+## Memory footprint
+
+Measured on the Windows 11 release build (`NEXLOCK.exe` ~7.1 MB, `nexlock-agent.exe` ~2.9 MB):
+
+| State | Processes | Working Set (RAM) | Private (Commit) |
+| --- | --- | ---: | ---: |
+| **Agent standalone** (`nexlock-agent.exe` only) | 1 | **10.4 MB** | **2.1 MB** |
+| **Idle in tray** (`NEXLOCK.exe` + `nexlock-agent.exe`, WebView2 destroyed on close) | 2 (`0` WebView2) | **47.3 MB** | **10.5 MB** |
+| **UI window open** (`NEXLOCK.exe` + `nexlock-agent.exe` + 6 WebView2 helpers) | 8 | **399.9 MB** | **190.0 MB** |
+
+Breakdown while idle in the tray: `NEXLOCK.exe` uses ~35.1 MB Working Set (~7.4 MB private), and `nexlock-agent.exe` uses ~12.2 MB Working Set (~3.1 MB private). Working Set double-counts shared Windows/Chromium DLL pages across WebView2 helper processes, so actual private memory while the UI is open is ~190 MB. Closing the window with **Minimize to tray** enabled destroys the WebView2 instance and releases ~352.6 MB Working Set (~179.5 MB private) until you reopen the window from the tray icon.
 
 ---
 
@@ -414,8 +442,9 @@ message and passes without touching the network.
 What the core tests cover:
 
 - `tests/security_flows.rs` - registration and email verification, login and
-  lockout, PIN, MFA enrollment/verification/replay/disable/replace, recovery
-  via TOTP or recovery code, email change, re-authentication rules, sessions.
+  lockout, lockout reset via TOTP/recovery code, PIN, MFA
+  enrollment/verification/replay/disable/replace, recovery via TOTP or recovery
+  code, email change, re-authentication rules, sessions.
 - `tests/offline_sync.rs` - an in-process mock cloud HTTP server verifying:
   queueing only when enabled, UUID event ids, nothing discarded during
   simulated outages, exponential backoff, synced only after explicit acks,
