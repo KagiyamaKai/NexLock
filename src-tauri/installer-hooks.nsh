@@ -138,9 +138,8 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
 
-  ; Stop running instances so files can be updated cleanly
-  nsExec::Exec 'taskkill /IM NEXLOCK.exe /F'
-  nsExec::Exec 'taskkill /IM nexlock-agent.exe /F'
+  ; Stop running instances simultaneously so the mutual watchdog does not respawn
+  nsExec::Exec 'taskkill /F /IM NEXLOCK.exe /IM nexlock-agent.exe'
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -160,9 +159,8 @@ FunctionEnd
     StrCmp $0 "0" +3
       MessageBox MB_ICONSTOP|MB_OK "Uninstall cancelled: identity verification was not completed."
       Abort
-  ; Stop running instances before removing files
-  nsExec::Exec 'taskkill /IM NEXLOCK.exe /F'
-  nsExec::Exec 'taskkill /IM nexlock-agent.exe /F'
+  ; Stop running instances simultaneously before removing files
+  nsExec::Exec 'taskkill /F /IM NEXLOCK.exe /IM nexlock-agent.exe'
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

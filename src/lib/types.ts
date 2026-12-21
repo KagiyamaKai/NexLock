@@ -199,6 +199,7 @@ export interface AppSettings {
   intruderCaptureEnabled: boolean;
   intruderCaptureThreshold: number;
   intruderRetentionLimit: number;
+  tamperGuardEnabled: boolean;
 }
 
 export interface AppRule {

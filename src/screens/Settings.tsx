@@ -83,6 +83,7 @@ const SECURITY_KEYS: (keyof AppSettings)[] = [
   "requireMfaForUnlock",
   "requireReauthSensitive",
   "requireEmailForUninstall",
+  "tamperGuardEnabled",
   "intruderCaptureEnabled",
   "intruderCaptureThreshold",
   "intruderRetentionLimit",
@@ -548,6 +549,16 @@ export function Settings({
                   checked={settings.requireReauthSensitive}
                   onCheckedChange={(v) => patched("requireReauthSensitive", v)}
                   aria-label="Require re-authentication for sensitive changes"
+                />
+              </SettingRow>
+              <SettingRow
+                title="Protect Task Manager (Tamper Guard)"
+                description="Locks Windows Task Manager behind your NEXLOCK credentials whenever protected apps are active. Install the elevated agent task in Protection to also block elevated Task Manager windows."
+              >
+                <Switch
+                  checked={settings.tamperGuardEnabled}
+                  onCheckedChange={(v) => patched("tamperGuardEnabled", v)}
+                  aria-label="Protect Task Manager"
                 />
               </SettingRow>
               <SettingRow

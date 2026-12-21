@@ -310,6 +310,7 @@ pub struct AppSettings {
     pub intruder_capture_enabled: bool,
     pub intruder_capture_threshold: i64,
     pub intruder_retention_limit: i64,
+    pub tamper_guard_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -335,6 +336,7 @@ impl Default for AppSettings {
             intruder_capture_enabled: false,
             intruder_capture_threshold: 5,
             intruder_retention_limit: 20,
+            tamper_guard_enabled: true,
         }
     }
 }
@@ -468,6 +470,8 @@ pub struct SmtpSettingsInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatus {
+    #[serde(default)]
+    pub pid: u32,
     pub running: bool,
     pub elevated: bool,
     pub paused: bool,

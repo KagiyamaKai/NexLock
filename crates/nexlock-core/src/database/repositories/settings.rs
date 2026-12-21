@@ -78,6 +78,7 @@ pub fn get_app_settings(conn: &Connection) -> AppSettings {
         intruder_capture_enabled: get_bool(conn, "intruder_capture_enabled", d.intruder_capture_enabled),
         intruder_capture_threshold: get_i64(conn, "intruder_capture_threshold", d.intruder_capture_threshold).clamp(1, 20),
         intruder_retention_limit: get_i64(conn, "intruder_retention_limit", d.intruder_retention_limit).clamp(1, 100),
+        tamper_guard_enabled: get_bool(conn, "tamper_guard_enabled", d.tamper_guard_enabled),
     }
 }
 
@@ -103,6 +104,7 @@ pub fn save_app_settings(conn: &Connection, s: &AppSettings) -> AppResult<()> {
     set_bool(conn, "intruder_capture_enabled", s.intruder_capture_enabled)?;
     set_i64(conn, "intruder_capture_threshold", s.intruder_capture_threshold)?;
     set_i64(conn, "intruder_retention_limit", s.intruder_retention_limit)?;
+    set_bool(conn, "tamper_guard_enabled", s.tamper_guard_enabled)?;
     super::sync::enqueue_if_enabled(
         conn,
         "account_settings",

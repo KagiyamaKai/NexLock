@@ -32,6 +32,7 @@ static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 static UNINSTALL_AUTHORIZED: AtomicBool = AtomicBool::new(false);
 static AGENT_SWITCHING: AtomicBool = AtomicBool::new(false);
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static AGENT_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 struct ActiveSession {
     token: String,
@@ -161,6 +162,19 @@ fn register_tray_pid() {
         },
         AGENT_TIMEOUT,
     );
+    if let Ok(AgentResponse::Status { status }) =
+        pipe::request_timeout(&AgentRequest::Status, AGENT_TIMEOUT)
+    {
+        AGENT_PID.store(status.pid, Ordering::SeqCst);
+    }
+}
+
+fn agent_pid_or_pipe_alive() -> bool {
+    let pid = AGENT_PID.load(Ordering::SeqCst);
+    if pid > 0 {
+        return nexlock_core::windows::process_monitor::process_alive(pid);
+    }
+    agent_running()
 }
 
 fn ensure_agent_running() {
@@ -613,11 +627,19 @@ fn app_icon_data(state: State<'_, AppState>, app_id: i64) -> Option<String> {
     if !authorized {
         return None;
     }
-    let app = protection_service::get_app(&state.core, app_id).ok()?;
-    let path = app
-        .icon_path
-        .filter(|p| std::path::Path::new(p).is_file())
-        .or_else(|| protection_service::ensure_icon(&state.core, &app.exe_path))?;
+    let path = if app_id == -1 {
+        let windir = std::env::var_os("WINDIR")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+        let tm = windir.join("System32").join("Taskmgr.exe");
+        protection_service::ensure_icon(&state.core, &tm.to_string_lossy())?
+    } else {
+        let app = protection_service::get_app(&state.core, app_id).ok()?;
+        app.icon_path
+            .filter(|p| std::path::Path::new(p).is_file())
+            .or_else(|| protection_service::ensure_icon(&state.core, &app.exe_path))?
+    };
     let bytes = std::fs::read(path).ok()?;
     if bytes.len() > 2 * 1024 * 1024 {
         return None;
@@ -779,6 +801,7 @@ fn update_settings(
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         startup::set_start_with_windows(saved.start_with_windows, &exe).map_err(err)?;
     }
+    let _ = pipe::request_timeout(&AgentRequest::Reload, AGENT_TIMEOUT);
     Ok(saved)
 }
 
@@ -1711,14 +1734,15 @@ pub fn run() {
                 }
                 let mut tick: u32 = 0;
                 loop {
-                    std::thread::sleep(Duration::from_secs(1));
+                    std::thread::sleep(Duration::from_millis(200));
                     tick = tick.wrapping_add(1);
 
                     if is_tray_shell
                         && !SHUTTING_DOWN.load(Ordering::SeqCst)
                         && !AGENT_SWITCHING.load(Ordering::SeqCst)
-                        && !agent_running()
+                        && !agent_pid_or_pipe_alive()
                     {
+                        AGENT_PID.store(0, Ordering::SeqCst);
                         if let Some(state) = loop_handle.try_state::<AppState>() {
                             let conn = state.core.db.lock();
                             let user_id = repo::get_user(&conn).ok().flatten().map(|u| u.id);
@@ -1738,7 +1762,7 @@ pub fn run() {
                         register_tray_pid();
                     }
 
-                    if tick % 30 == 0 {
+                    if tick % 150 == 0 {
                         if let Some(state) = loop_handle.try_state::<AppState>() {
                             let status = cloud::status(&state.core);
                             if status.enabled

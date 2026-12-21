@@ -259,9 +259,28 @@ fn acquire_single_instance_mutex() -> Option<HANDLE> {
     }
 }
 
+const TAMPER_GUARD_APP_ID: i64 = -1;
+
+fn db_app_id(app_id: i64) -> Option<i64> {
+    (app_id > 0).then_some(app_id)
+}
+
+fn taskmgr_exe_path() -> Option<String> {
+    let windir = std::env::var_os("WINDIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let p = windir.join("System32").join("Taskmgr.exe");
+    if p.is_file() {
+        Some(p.to_string_lossy().to_string())
+    } else {
+        None
+    }
+}
+
 fn reload_apps(agent: &Agent) {
     let apps = protection_service::list_apps(&agent.core, None).unwrap_or_default();
-    let guards: Vec<AppGuard> = apps
+    let mut guards: Vec<AppGuard> = apps
         .into_iter()
         .filter(|a| a.enabled)
         .map(|a| {
@@ -282,6 +301,26 @@ fn reload_apps(agent: &Agent) {
             }
         })
         .collect();
+
+    if !guards.is_empty() && !guards.iter().any(|g| g.exe_name == "taskmgr.exe") {
+        let tamper_guard = { repo::get_app_settings(&agent.core.db.lock()).tamper_guard_enabled };
+        if tamper_guard {
+            if let Some(tm_path) = taskmgr_exe_path() {
+                let normalized_path =
+                    process_monitor::normalize_path(&process_monitor::canonical_path(&tm_path));
+                guards.push(AppGuard {
+                    app_id: TAMPER_GUARD_APP_ID,
+                    app_name: "Task Manager".into(),
+                    exe_path: tm_path,
+                    exe_name: "taskmgr.exe".into(),
+                    normalized_path,
+                    exe_sha256: None,
+                    path_verified: true,
+                    rule: AppRule::default_for(TAMPER_GUARD_APP_ID, 0),
+                });
+            }
+        }
+    }
 
     // Check SHA-256 integrity for newly added apps or once every 5 minutes.
     let due_checks: Vec<(i64, String, String, String, bool)> = {
@@ -346,7 +385,7 @@ fn check_tray_watchdog(agent: &Arc<Agent>) {
                 let first = *mem.tray_missing_since.get_or_insert_with(Instant::now);
                 // Short grace window so clean back-to-back updates/uninstalls do
                 // not race with a respawn.
-                if first.elapsed() >= Duration::from_millis(700) {
+                if first.elapsed() >= Duration::from_millis(250) {
                     mem.tray_pid = None;
                     mem.tray_missing_since = None;
                     true
@@ -394,7 +433,7 @@ fn monitor_loop(agent: Arc<Agent>) {
         }
 
         let now = Instant::now();
-        if now.duration_since(last_watchdog) >= Duration::from_millis(500) {
+        if now.duration_since(last_watchdog) >= Duration::from_millis(200) {
             check_tray_watchdog(&agent);
             last_watchdog = now;
         }
@@ -521,7 +560,7 @@ fn monitor_loop(agent: Arc<Agent>) {
                             "NEXLOCK could not stop {} (PID {}) because it runs with higher privileges than the agent. Run the agent as administrator for full coverage.",
                             guard.app_name, pid
                         );
-                        log_event(&agent.core, "suspicious_activity", "critical", &desc, Some(guard.app_id), Some(&metadata));
+                        log_event(&agent.core, "suspicious_activity", "critical", &desc, db_app_id(guard.app_id), Some(&metadata));
                     }
                 }
             }
@@ -598,7 +637,7 @@ fn apply_relocks(agent: &Arc<Agent>, apps: &[AppGuard], matching_pids: &HashMap<
     }
     for (app_id, name) in relocked {
         let desc = format!("{} was locked again after the configured timeout or inactivity.", name);
-        log_event(&agent.core, "app_launch_blocked", "info", &desc, Some(app_id), None);
+        log_event(&agent.core, "app_launch_blocked", "info", &desc, db_app_id(app_id), None);
     }
 }
 
@@ -618,7 +657,7 @@ fn create_prompt(agent: &Arc<Agent>, guard: &AppGuard, pid: u32) {
     }
     let metadata = format!("{{\"appId\":{},\"pid\":{}}}", guard.app_id, pid);
     let desc = format!("Launch of {} was blocked pending authentication.", guard.app_name);
-    log_event(&agent.core, "app_launch_blocked", "warning", &desc, Some(guard.app_id), Some(&metadata));
+    log_event(&agent.core, "app_launch_blocked", "warning", &desc, db_app_id(guard.app_id), Some(&metadata));
     spawn_lock_prompt_ui(agent.explicit_data_dir.as_deref(), guard.app_id, &request_id);
 }
 
@@ -709,7 +748,7 @@ fn handle_request(agent: &Arc<Agent>, req: AgentRequest) -> AgentResponse {
             };
             if let Some((app_id, name)) = dismissed {
                 let desc = format!("{} was not unlocked: the lock prompt was closed.", name);
-                log_event(&agent.core, "app_access_denied", "info", &desc, Some(app_id), None);
+                log_event(&agent.core, "app_access_denied", "info", &desc, db_app_id(app_id), None);
             }
             AgentResponse::Ok
         }
@@ -750,13 +789,14 @@ fn build_status(agent: &Arc<Agent>) -> AgentStatus {
     let (protected_count, pending_app_id, pending_app_name, pending_request_id) = {
         let mem = agent.mem.lock().unwrap();
         (
-            mem.apps.len() as u32,
+            mem.apps.iter().filter(|a| a.app_id > 0).count() as u32,
             mem.pending.as_ref().map(|p| p.app_id),
             mem.pending.as_ref().map(|p| p.app_name.clone()),
             mem.pending.as_ref().map(|p| p.request_id.clone()),
         )
     };
     AgentStatus {
+        pid: std::process::id(),
         running: true,
         elevated: agent.elevated,
         paused,
@@ -923,7 +963,7 @@ fn submit_unlock(agent: &Arc<Agent>, request_id: &str, method: &str, credential:
         None => {
             let metadata = format!("{{\"appId\":{},\"method\":\"{}\"}}", pending.app_id, method);
             let desc = format!("{} was unlocked.", pending.app_name);
-            log_event(&agent.core, "app_unlocked", "info", &desc, Some(pending.app_id), Some(&metadata));
+            log_event(&agent.core, "app_unlocked", "info", &desc, db_app_id(pending.app_id), Some(&metadata));
             UnlockResult {
                 ok: true,
                 message: format!("Unlocked. Launching {}...", pending.app_name),

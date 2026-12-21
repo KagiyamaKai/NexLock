@@ -373,9 +373,11 @@ fn security_fields(s: &AppSettings) -> Vec<(&'static str, String)> {
         ("resend_cooldown_seconds", s.resend_cooldown_seconds.to_string()),
         ("require_mfa_for_unlock", s.require_mfa_for_unlock.to_string()),
         ("require_reauth_sensitive", s.require_reauth_sensitive.to_string()),
+        ("require_email_for_uninstall", s.require_email_for_uninstall.to_string()),
         ("intruder_capture_enabled", s.intruder_capture_enabled.to_string()),
         ("intruder_capture_threshold", s.intruder_capture_threshold.to_string()),
         ("intruder_retention_limit", s.intruder_retention_limit.to_string()),
+        ("tamper_guard_enabled", s.tamper_guard_enabled.to_string()),
     ]
 }
 
