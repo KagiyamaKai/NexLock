@@ -70,12 +70,12 @@ production).
 ## Last known results
 
 > [!success] Passing
-> - `cargo test -p nexlock-core`: 29 + 22 + 11 passed (+ 1 live gated/skipped)
+> - `cargo test -p nexlock-core`: 30 + 24 + 11 passed (+ 1 live gated/skipped)
 > - `cloud_live` against Neon via the local backend (re-verified): 1 passed (10.00s)
 > - Cloud `cargo test`: 9 passed
 > - Node E2E against Neon (re-verified): `ALL PASSED` (45 checks; 4 test users pruned)
-> - `npm run build`: passed (after UI polish)
-> - Release desktop binaries built (`NEXLOCK.exe` 7.1 MiB with `custom-protocol` embedded UI, `nexlock-agent.exe` 2.7 MiB) and smoke-tested: window opened, agent spawned, pipe `ping`/`status` answered, `key.bin` + `nexlock.db` v2 created
+> - `npm run build`: passed (after UI + Onboarding checklist updates)
+> - Release desktop binaries & NSIS installer (`NEXLOCK_0.1.0_x64-setup.exe`, ~3.0 MB) built and verified: `--minimized` silent tray boot (~8.6 MB private), idle tray WebView2 release (~10.5 MB private), fresh-PC DB auto-creation (`nexlock.db` v2 + `key.bin`), `--uninstall-auth` empty-DB exit 0
 > - SMTP seeded from `.env` into real `%LOCALAPPDATA%\NEXLOCK` (`source=custom`, encrypted)
 
 Related: [[Development Progress]] · [[Known Issues]] · [[Build Notes]]

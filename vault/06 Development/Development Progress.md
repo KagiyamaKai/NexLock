@@ -41,16 +41,18 @@ Last updated: 2026-12-21
 - [x] Desktop debug and release binaries built and smoke-tested; agent spawned; pipe `ping`/`status` verified; `key.bin` + `nexlock.db` (v2) created
 - [x] Local SMTP seeding verified in a temp dir via `nexlock_setup.exe` (`.env` auto-loaded, password encrypted)
 - [x] Minor UI polish (`CloudSyncCard` "Downloaded events" label; `Settings` appearance quick-apply preserves unsaved drafts)
-
 - [x] SMTP seeded from `.env` into real `%LOCALAPPDATA%\NEXLOCK` (`source=custom`, encrypted)
 - [x] Live Neon cloud re-verification passed (`smoke_test.mjs` `ALL PASSED`, `cloud_live` 1 passed, 4 test users pruned)
+- [x] Release desktop binaries + branded Windows NSIS installer (`NEXLOCK_0.1.0_x64-setup.exe`, ~3 MB) bundling `nexlock-agent.exe`, `--minimized` startup, `Start agent with Windows` auto-enabled on install/registration, update/reinstall detection, and Ko-fi links
+- [x] Uninstall auth gate (`--uninstall-auth` via NSIS `ExecWait`: primary + MFA + optional email)
+- [x] Agent enforcement (schedules, `require_auth_on_launch`, SHA-256 tamper check, multi-process unlock, `Win+L`/sleep relock, `Ctrl+Alt+L` hotkey) + tray WebView2 release (~10.5 MB private idle)
+- [x] Real-time lockout countdown + offline Google Auth lockout reset + scanned app icons
+- [x] Fresh-PC verification (auto-created `nexlock.db` v2 + `key.bin`; no personal files in installer)
 
 ## Remaining
 
-- [ ] Interactive UI walkthrough: onboarding, unlock, dashboard, adding apps
-- [ ] Lock-prompt flow against a real protected app; relaunch; Lock all
+- [ ] Interactive UI walkthrough: remaining screens (Protection elevated UAC task, Notifications, Activity Logs export, Google MFA replace/disable, Recovery flow)
 - [ ] Windows Hello runtime verification
 - [ ] Send a real test email / verify registration email arrives via Gmail SMTP
-- [ ] Optional: desktop shortcut
 
 Related: [[Known Issues]] · [[Testing]] · [[Getting Started]]
