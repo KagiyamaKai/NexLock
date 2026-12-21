@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/nexlock-core", "agent", "src-tauri"]
+members = ["crates/nexlock-core", "agent", "service", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

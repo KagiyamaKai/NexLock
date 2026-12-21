@@ -375,6 +375,8 @@ export interface AgentStatus {
   pendingRequestId: string | null;
   autostartEnabled: boolean;
   elevatedTaskInstalled: boolean;
+  guardServiceInstalled: boolean;
+  guardServiceRunning: boolean;
 }
 
 export interface LockPromptInfo {

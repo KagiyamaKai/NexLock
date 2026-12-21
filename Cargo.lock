@@ -2413,6 +2413,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexlock-service"
+version = "0.1.0"
+dependencies = [
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "nom"
 version = "8.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

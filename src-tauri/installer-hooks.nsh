@@ -138,6 +138,14 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
 
+  ; Stop running guard service (if installed) before updating files
+  nsExec::Exec 'sc query NEXLOCKGuard'
+  Pop $2
+  ${If} $2 = 0
+    IfFileExists "$INSTDIR\NEXLOCK.exe" 0 +2
+      ExecWait '"$INSTDIR\NEXLOCK.exe" --stop-guard-service'
+  ${EndIf}
+
   ; Stop running instances simultaneously so the mutual watchdog does not respawn
   nsExec::Exec 'taskkill /F /IM NEXLOCK.exe /IM nexlock-agent.exe'
 !macroend
@@ -149,6 +157,12 @@ FunctionEnd
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NEXLOCK Agent" '"$INSTDIR\nexlock-agent.exe"'
   ; Link "Support" in Windows Installed Apps to Ko-fi
   WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "https://ko-fi.com/kagiyama"
+  ; Restart guard service if installed prior to update
+  nsExec::Exec 'sc query NEXLOCKGuard'
+  Pop $2
+  ${If} $2 = 0
+    ExecWait '"$INSTDIR\NEXLOCK.exe" --start-guard-service'
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -159,6 +173,12 @@ FunctionEnd
     StrCmp $0 "0" +3
       MessageBox MB_ICONSTOP|MB_OK "Uninstall cancelled: identity verification was not completed."
       Abort
+  ; Remove guard service cleanly (triggers UAC if installed) before file removal
+  nsExec::Exec 'sc query NEXLOCKGuard'
+  Pop $2
+  ${If} $2 = 0
+    ExecWait '"$INSTDIR\NEXLOCK.exe" --remove-guard-service'
+  ${EndIf}
   ; Stop running instances simultaneously before removing files
   nsExec::Exec 'taskkill /F /IM NEXLOCK.exe /IM nexlock-agent.exe'
 !macroend

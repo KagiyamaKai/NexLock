@@ -214,6 +214,8 @@ export const api = {
   agentSetAutostart: (enabled: boolean) => call<void>("agent_set_autostart", { enabled }),
   agentInstallElevated: () => call<string>("agent_install_elevated"),
   agentRemoveElevated: () => call<void>("agent_remove_elevated"),
+  guardServiceInstall: () => call<string>("guard_service_install"),
+  guardServiceRemove: () => call<void>("guard_service_remove"),
   appElevated: () => call<boolean>("app_elevated"),
   relaunchAsAdmin: () => call<void>("relaunch_as_admin"),
 

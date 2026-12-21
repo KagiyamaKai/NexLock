@@ -37,7 +37,8 @@
     "active": true,
     "targets": ["nsis"],
     "resources": {
-      "../target/release/nexlock-agent.exe": "nexlock-agent.exe"
+      "../target/release/nexlock-agent.exe": "nexlock-agent.exe",
+      "../target/release/nexlock-service.exe": "nexlock-service.exe"
     },
     "icon": [
       "icons/32x32.png",

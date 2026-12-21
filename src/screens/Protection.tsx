@@ -173,6 +173,32 @@ export function Protection({
     }
   };
 
+  const installGuardService = async () => {
+    setBusy(true);
+    try {
+      const msg = await api.guardServiceInstall();
+      toast.success(msg || "Windows Guard Service installed and running.");
+      await load();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeGuardService = async () => {
+    setBusy(true);
+    try {
+      await api.guardServiceRemove();
+      toast.success("Windows Guard Service removed.");
+      await load();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const restartAsAdmin = async () => {
     setElevatingUi(true);
     try {
@@ -351,6 +377,25 @@ export function Protection({
                     ) : (
                       <Button variant="secondary" size="sm" loading={busy} onClick={installElevated}>
                         <ShieldAlert className="h-4 w-4" /> Install elevated task
+                      </Button>
+                    )}
+                  </SettingRow>
+                  <SettingRow
+                    title="Windows Guard Service (Auto-Recovery)"
+                    description="Runs NEXLOCKGuard in the background as a Windows Service and automatically wakes and restarts the guard if stopped in Task Manager."
+                  >
+                    {agent.guardServiceInstalled ? (
+                      <div className="flex items-center gap-2">
+                        <Badge variant={agent.guardServiceRunning ? "success" : "warning"}>
+                          {agent.guardServiceRunning ? "Running" : "Stopped"}
+                        </Badge>
+                        <Button variant="secondary" size="sm" loading={busy} onClick={removeGuardService}>
+                          Remove service
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button variant="secondary" size="sm" loading={busy} onClick={installGuardService}>
+                        <ShieldCheck className="h-4 w-4" /> Install guard service
                       </Button>
                     )}
                   </SettingRow>

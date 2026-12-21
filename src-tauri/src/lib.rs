@@ -114,6 +114,15 @@ fn agent_exe_path() -> PathBuf {
     exe_dir().join("nexlock-agent.exe")
 }
 
+fn service_exe_path() -> PathBuf {
+    if let Ok(p) = std::env::var("NEXLOCK_SERVICE_EXE") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    exe_dir().join("nexlock-service.exe")
+}
+
 fn agent_status_quiet() -> Option<AgentStatus> {
     match pipe::request_timeout(&AgentRequest::Status, AGENT_TIMEOUT) {
         Ok(AgentResponse::Status { status }) => Some(status),
@@ -1308,6 +1317,52 @@ async fn agent_remove_elevated() -> CmdResult<()> {
 }
 
 #[tauri::command]
+async fn guard_service_install() -> CmdResult<String> {
+    let path = service_exe_path();
+    if !path.is_file() {
+        return Err(format!(
+            "The watchdog service executable was not found at {}.",
+            path.display()
+        ));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if nexlock_core::windows::process_monitor::is_elevated() {
+            return startup::install_guard_service(&path).map_err(err);
+        }
+        let ui_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let args = format!("--install-guard-service --service-exe \"{}\"", path.to_string_lossy());
+        let code = startup::run_elevated_and_wait(&ui_exe, &args, true)?;
+        if code != 0 {
+            return Err(format!(
+                "Could not install the Windows Guard Service (exit code {code})."
+            ));
+        }
+        Ok("Windows Guard Service installed and running.".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn guard_service_remove() -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        if nexlock_core::windows::process_monitor::is_elevated() {
+            return startup::remove_guard_service().map_err(err);
+        }
+        let ui_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let code = startup::run_elevated_and_wait(&ui_exe, "--remove-guard-service", true)?;
+        if code != 0 {
+            return Err(format!(
+                "Could not remove the Windows Guard Service (exit code {code})."
+            ));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn app_elevated() -> bool {
     nexlock_core::windows::process_monitor::is_elevated()
 }
@@ -1635,6 +1690,58 @@ pub fn run() {
         }
     }
 
+    if args.iter().any(|a| a == "--install-guard-service") {
+        let svc_path = flag_value(&args, "--service-exe")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(service_exe_path);
+        match startup::install_guard_service(&svc_path) {
+            Ok(_) => std::process::exit(0),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--remove-guard-service") {
+        let res = if nexlock_core::windows::process_monitor::is_elevated() {
+            startup::remove_guard_service().map_err(err)
+        } else {
+            let ui_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("NEXLOCK.exe"));
+            startup::run_elevated_and_wait(&ui_exe, "--remove-guard-service", true)
+                .and_then(|c| if c == 0 { Ok(()) } else { Err(format!("exit code {c}")) })
+        };
+        match res {
+            Ok(()) => std::process::exit(0),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--stop-guard-service") {
+        let res = if nexlock_core::windows::process_monitor::is_elevated() {
+            startup::stop_guard_service().map_err(err)
+        } else {
+            let ui_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("NEXLOCK.exe"));
+            startup::run_elevated_and_wait(&ui_exe, "--stop-guard-service", true)
+                .and_then(|c| if c == 0 { Ok(()) } else { Err(format!("exit code {c}")) })
+        };
+        std::process::exit(if res.is_ok() { 0 } else { 1 });
+    }
+
+    if args.iter().any(|a| a == "--start-guard-service") {
+        let res = if nexlock_core::windows::process_monitor::is_elevated() {
+            startup::start_guard_service().map_err(err)
+        } else {
+            let ui_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("NEXLOCK.exe"));
+            startup::run_elevated_and_wait(&ui_exe, "--start-guard-service", true)
+                .and_then(|c| if c == 0 { Ok(()) } else { Err(format!("exit code {c}")) })
+        };
+        std::process::exit(if res.is_ok() { 0 } else { 1 });
+    }
+
     if args.iter().any(|a| a == "--elevated-relaunch") {
         if let Some(pid) = flag_value(&args, "--wait-pid").and_then(|s| s.parse::<u32>().ok()) {
             startup::wait_for_pid_exit(pid, 5000);
@@ -1872,6 +1979,8 @@ pub fn run() {
             agent_set_autostart,
             agent_install_elevated,
             agent_remove_elevated,
+            guard_service_install,
+            guard_service_remove,
             app_elevated,
             relaunch_as_admin,
             cloud_status,

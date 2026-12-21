@@ -336,7 +336,7 @@ impl Default for AppSettings {
             intruder_capture_enabled: false,
             intruder_capture_threshold: 5,
             intruder_retention_limit: 20,
-            tamper_guard_enabled: true,
+            tamper_guard_enabled: false,
         }
     }
 }
@@ -482,6 +482,10 @@ pub struct AgentStatus {
     pub pending_request_id: Option<String>,
     pub autostart_enabled: bool,
     pub elevated_task_installed: bool,
+    #[serde(default)]
+    pub guard_service_installed: bool,
+    #[serde(default)]
+    pub guard_service_running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

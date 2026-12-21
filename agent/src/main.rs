@@ -795,6 +795,7 @@ fn build_status(agent: &Arc<Agent>) -> AgentStatus {
             mem.pending.as_ref().map(|p| p.request_id.clone()),
         )
     };
+    let (guard_service_installed, guard_service_running) = startup::guard_service_status();
     AgentStatus {
         pid: std::process::id(),
         running: true,
@@ -807,6 +808,8 @@ fn build_status(agent: &Arc<Agent>) -> AgentStatus {
         pending_request_id,
         autostart_enabled: startup::is_agent_autostart(),
         elevated_task_installed: startup::elevated_task_installed(),
+        guard_service_installed,
+        guard_service_running,
     }
 }
 

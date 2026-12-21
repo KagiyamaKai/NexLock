@@ -244,6 +244,141 @@ pub fn remove_elevated_task() -> AppResult<()> {
 }
 
 // ---------------------------------------------------------------------------
+// Windows Guard Service (`NEXLOCKGuard`)
+// ---------------------------------------------------------------------------
+
+pub const GUARD_SERVICE_NAME: &str = "NEXLOCKGuard";
+
+fn run_sc(args: &[&str]) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::process::Command::new("sc.exe")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Could not run sc.exe: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if output.status.success() {
+        Ok(stdout)
+    } else if !stderr.is_empty() {
+        Err(stderr)
+    } else {
+        Err(stdout)
+    }
+}
+
+/// Returns `(installed, running)` for the `NEXLOCKGuard` Windows Service.
+pub fn guard_service_status() -> (bool, bool) {
+    match run_sc(&["query", GUARD_SERVICE_NAME]) {
+        Ok(out) => {
+            let running = out.to_ascii_uppercase().contains("RUNNING");
+            (true, running)
+        }
+        Err(_) => (false, false),
+    }
+}
+
+/// Install (or update) and start the `NEXLOCKGuard` Windows Service. Requires
+/// administrator privileges (called directly if elevated, or via UAC).
+pub fn install_guard_service(service_exe: &Path) -> AppResult<String> {
+    if !service_exe.is_file() {
+        return Err(AppError::NotFound(format!(
+            "Watchdog service executable not found at {}.",
+            service_exe.display()
+        )));
+    }
+    if !crate::windows::process_monitor::is_elevated() {
+        return Err(AppError::NotSupported(
+            "Administrator privileges are required to install the Windows Guard Service.".into(),
+        ));
+    }
+
+    let bin_arg = format!("binPath= \"{}\"", service_exe.to_string_lossy());
+    let (already_installed, _) = guard_service_status();
+    if already_installed {
+        run_sc(&[
+            "config",
+            GUARD_SERVICE_NAME,
+            &bin_arg,
+            "start=",
+            "auto",
+            "DisplayName=",
+            "NEXLOCK Watchdog Service",
+        ])
+        .map_err(|e| AppError::NotSupported(format!("Could not update service: {e}")))?;
+    } else {
+        run_sc(&[
+            "create",
+            GUARD_SERVICE_NAME,
+            &bin_arg,
+            "start=",
+            "auto",
+            "DisplayName=",
+            "NEXLOCK Watchdog Service",
+        ])
+        .map_err(|e| AppError::NotSupported(format!("Could not create service: {e}")))?;
+    }
+
+    let _ = run_sc(&[
+        "description",
+        GUARD_SERVICE_NAME,
+        "Monitors the NEXLOCK protection agent and automatically restarts it if stopped.",
+    ]);
+    let _ = run_sc(&[
+        "failure",
+        GUARD_SERVICE_NAME,
+        "reset=",
+        "0",
+        "actions=",
+        "restart/500/restart/500/restart/500",
+    ]);
+    let (_, is_running) = guard_service_status();
+    if !is_running {
+        run_sc(&["start", GUARD_SERVICE_NAME])
+            .map_err(|e| AppError::NotSupported(format!("Service was installed but failed to start: {e}")))?;
+    }
+    Ok("Windows Guard Service installed and running.".into())
+}
+
+pub fn start_guard_service() -> AppResult<()> {
+    let (installed, running) = guard_service_status();
+    if !installed || running {
+        return Ok(());
+    }
+    run_sc(&["start", GUARD_SERVICE_NAME])
+        .map(|_| ())
+        .map_err(|e| AppError::NotSupported(format!("Could not start the guard service: {e}")))
+}
+
+pub fn stop_guard_service() -> AppResult<()> {
+    let (installed, running) = guard_service_status();
+    if !installed || !running {
+        return Ok(());
+    }
+    let _ = run_sc(&["stop", GUARD_SERVICE_NAME]);
+    for _ in 0..25 {
+        let (_, still_running) = guard_service_status();
+        if !still_running {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    Ok(())
+}
+
+pub fn remove_guard_service() -> AppResult<()> {
+    let (installed, _) = guard_service_status();
+    if !installed {
+        return Ok(());
+    }
+    stop_guard_service()?;
+    run_sc(&["delete", GUARD_SERVICE_NAME])
+        .map(|_| ())
+        .map_err(|e| AppError::NotSupported(format!("Could not remove the guard service: {e}")))
+}
+
+// ---------------------------------------------------------------------------
 // System info helpers
 // ---------------------------------------------------------------------------
 
