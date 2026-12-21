@@ -110,6 +110,7 @@ const EVENT_LABELS: Record<string, string> = {
   recovery_completed: "Recovery completed",
   data_exported: "Activity log exported",
   agent_started: "Protection agent started",
+  agent_restarted: "Protection watchdog restarted",
   app_unlocked_failed: "Application unlock failed",
 };
 

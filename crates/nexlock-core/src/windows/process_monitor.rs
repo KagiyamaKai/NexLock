@@ -8,8 +8,9 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, TerminateProcess,
-    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+    QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
@@ -180,6 +181,57 @@ pub fn is_elevated() -> bool {
         .is_ok();
         let _ = CloseHandle(token);
         ok && elevation.TokenIsElevated != 0
+    }
+}
+
+/// True when a process with `pid` currently exists and has not exited yet.
+pub fn process_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code).is_ok();
+        let _ = CloseHandle(handle);
+        const STILL_ACTIVE: u32 = 259;
+        ok && code == STILL_ACTIVE
+    }
+}
+
+/// Spawn an executable detached (and outside the caller's Job object when
+/// Windows permits `CREATE_BREAKAWAY_FROM_JOB`) with no console window.
+pub fn spawn_detached_breakaway(
+    exe_path: &std::path::Path,
+    args: &[&str],
+    data_dir_override: Option<&std::path::Path>,
+) -> std::io::Result<u32> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+    let build = |flags: u32| {
+        let mut cmd = Command::new(exe_path);
+        cmd.args(args).creation_flags(flags);
+        if let Some(parent) = exe_path.parent() {
+            cmd.current_dir(parent);
+        }
+        if let Some(dir) = data_dir_override {
+            cmd.env("NEXLOCK_DATA_DIR", dir);
+        }
+        cmd
+    };
+
+    match build(DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+        Ok(child) => Ok(child.id()),
+        Err(_) => {
+            let child = build(DETACHED_PROCESS | CREATE_NO_WINDOW).spawn()?;
+            Ok(child.id())
+        }
     }
 }
 

@@ -30,6 +30,8 @@ const AGENT_TIMEOUT: Duration = Duration::from_secs(3);
 
 static SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 static UNINSTALL_AUTHORIZED: AtomicBool = AtomicBool::new(false);
+static AGENT_SWITCHING: AtomicBool = AtomicBool::new(false);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 struct ActiveSession {
     token: String,
@@ -142,12 +144,7 @@ fn spawn_agent_process() {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = Command::new(&path)
-            .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
-            .spawn();
+        let _ = nexlock_core::windows::process_monitor::spawn_detached_breakaway(&path, &[], None);
     }
     for _ in 0..20 {
         std::thread::sleep(Duration::from_millis(100));
@@ -155,6 +152,15 @@ fn spawn_agent_process() {
             break;
         }
     }
+}
+
+fn register_tray_pid() {
+    let _ = pipe::request_timeout(
+        &AgentRequest::RegisterTray {
+            pid: std::process::id(),
+        },
+        AGENT_TIMEOUT,
+    );
 }
 
 fn ensure_agent_running() {
@@ -599,9 +605,19 @@ fn password_strength(password: String) -> nexlock_core::security::password::Pass
 #[tauri::command]
 fn app_icon_data(state: State<'_, AppState>, app_id: i64) -> Option<String> {
     use base64::Engine;
-    uid(&state).ok()?;
+    let authorized = uid(&state).is_ok()
+        || matches!(
+            pipe::request_timeout(&AgentRequest::GetPending, AGENT_TIMEOUT),
+            Ok(AgentResponse::Pending { prompt: Some(p) }) if p.app_id == app_id
+        );
+    if !authorized {
+        return None;
+    }
     let app = protection_service::get_app(&state.core, app_id).ok()?;
-    let path = app.icon_path?;
+    let path = app
+        .icon_path
+        .filter(|p| std::path::Path::new(p).is_file())
+        .or_else(|| protection_service::ensure_icon(&state.core, &app.exe_path))?;
     let bytes = std::fs::read(path).ok()?;
     if bytes.len() > 2 * 1024 * 1024 {
         return None;
@@ -1189,6 +1205,19 @@ fn agent_set_autostart(enabled: bool) -> CmdResult<()> {
     startup::set_agent_autostart(enabled, &path).map_err(err)
 }
 
+struct AgentSwitchingGuard;
+impl AgentSwitchingGuard {
+    fn enter() -> Self {
+        AGENT_SWITCHING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+impl Drop for AgentSwitchingGuard {
+    fn drop(&mut self) {
+        AGENT_SWITCHING.store(false, Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 async fn agent_install_elevated(state: State<'_, AppState>) -> CmdResult<String> {
     let path = agent_exe_path();
@@ -1197,6 +1226,7 @@ async fn agent_install_elevated(state: State<'_, AppState>) -> CmdResult<String>
     }
     let data_dir = state.core.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = AgentSwitchingGuard::enter();
         if nexlock_core::windows::process_monitor::is_elevated() {
             shutdown_agent_and_wait();
             let msg = startup::install_elevated_task_with_data_dir(&path, &data_dir).map_err(err)?;
@@ -1206,6 +1236,7 @@ async fn agent_install_elevated(state: State<'_, AppState>) -> CmdResult<String>
                     break;
                 }
             }
+            register_tray_pid();
             return Ok(msg);
         }
         let ui_exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1220,6 +1251,7 @@ async fn agent_install_elevated(state: State<'_, AppState>) -> CmdResult<String>
                 "The elevated agent task could not be created (exit code {code})."
             ));
         }
+        register_tray_pid();
         Ok("Elevated agent task installed and started.".into())
     })
     .await
@@ -1229,10 +1261,12 @@ async fn agent_install_elevated(state: State<'_, AppState>) -> CmdResult<String>
 #[tauri::command]
 async fn agent_remove_elevated() -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(|| {
+        let _guard = AgentSwitchingGuard::enter();
         if nexlock_core::windows::process_monitor::is_elevated() {
             startup::remove_elevated_task().map_err(err)?;
             shutdown_agent_and_wait();
             spawn_agent_process();
+            register_tray_pid();
             return Ok(());
         }
         let ui_exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1243,6 +1277,7 @@ async fn agent_remove_elevated() -> CmdResult<()> {
             ));
         }
         spawn_agent_process();
+        register_tray_pid();
         Ok(())
     })
     .await
@@ -1267,6 +1302,8 @@ async fn relaunch_as_admin(app: AppHandle) -> CmdResult<()> {
     })
     .await
     .map_err(|e| e.to_string())??;
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    let _ = pipe::request_timeout(&AgentRequest::IntentionalUiExit, AGENT_TIMEOUT);
     app.exit(0);
     Ok(())
 }
@@ -1486,7 +1523,22 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 let _ = pipe::request_timeout(&AgentRequest::LockAll, AGENT_TIMEOUT);
             }
             "quit" => {
-                app.exit(0);
+                // While locked with an active local account, do not let someone
+                // silently dismiss the tray icon via Quit without unlocking.
+                let is_locked_account = app
+                    .try_state::<AppState>()
+                    .map(|s| {
+                        let has_user = repo::get_user(&s.core.db.lock()).ok().flatten().is_some();
+                        has_user && uid(&s).is_err()
+                    })
+                    .unwrap_or(false);
+                if is_locked_account {
+                    show_main_window(app);
+                } else {
+                    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+                    let _ = pipe::request_timeout(&AgentRequest::IntentionalUiExit, AGENT_TIMEOUT);
+                    app.exit(0);
+                }
             }
             _ => {}
         })
@@ -1648,21 +1700,54 @@ pub fn run() {
                 }
             });
 
-            // Start the protection agent and a lightweight local maintenance loop.
+            // Start the protection agent and a lightweight watchdog + sync loop.
             let loop_handle = handle.clone();
+            let is_tray_shell = !launched_as_prompt && !launched_as_uninstall_auth;
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(600));
                 ensure_agent_running();
+                if is_tray_shell {
+                    register_tray_pid();
+                }
+                let mut tick: u32 = 0;
                 loop {
-                    std::thread::sleep(Duration::from_secs(30));
-                    if let Some(state) = loop_handle.try_state::<AppState>() {
-                        let status = cloud::status(&state.core);
-                        if status.enabled
-                            && status.signed_in
-                            && (status.pending_events > 0 || status.failed_events > 0)
-                            && cloud::backoff_remaining_seconds(&state.core) == 0
-                        {
-                            trigger_sync(&loop_handle, false);
+                    std::thread::sleep(Duration::from_secs(1));
+                    tick = tick.wrapping_add(1);
+
+                    if is_tray_shell
+                        && !SHUTTING_DOWN.load(Ordering::SeqCst)
+                        && !AGENT_SWITCHING.load(Ordering::SeqCst)
+                        && !agent_running()
+                    {
+                        if let Some(state) = loop_handle.try_state::<AppState>() {
+                            let conn = state.core.db.lock();
+                            let user_id = repo::get_user(&conn).ok().flatten().map(|u| u.id);
+                            let _ = repo::insert_event(
+                                &conn,
+                                &repo::NewEvent {
+                                    user_id,
+                                    event_type: "agent_restarted",
+                                    severity: "warning",
+                                    description: "Protection agent stopped unexpectedly and was restarted by NEXLOCK.",
+                                    app_id: None,
+                                    metadata: None,
+                                },
+                            );
+                        }
+                        ensure_agent_running();
+                        register_tray_pid();
+                    }
+
+                    if tick % 30 == 0 {
+                        if let Some(state) = loop_handle.try_state::<AppState>() {
+                            let status = cloud::status(&state.core);
+                            if status.enabled
+                                && status.signed_in
+                                && (status.pending_events > 0 || status.failed_events > 0)
+                                && cloud::backoff_remaining_seconds(&state.core) == 0
+                            {
+                                trigger_sync(&loop_handle, false);
+                            }
                         }
                     }
                 }

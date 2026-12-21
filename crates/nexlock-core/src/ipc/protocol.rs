@@ -34,6 +34,10 @@ pub enum AgentRequest {
     Reload,
     /// Ask the running agent to exit cleanly (for switching to/from elevated mode).
     Shutdown,
+    /// Register the desktop tray PID so the agent can respawn it if killed.
+    RegisterTray { pid: u32 },
+    /// Notify the agent that the desktop tray is exiting intentionally.
+    IntentionalUiExit,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

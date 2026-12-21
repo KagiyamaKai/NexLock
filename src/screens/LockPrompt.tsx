@@ -94,8 +94,12 @@ export function LockPrompt() {
   }, []);
 
   React.useEffect(() => {
-    if (!prompt?.appId) return;
+    if (!prompt?.appId) {
+      setIcon(null);
+      return;
+    }
     let cancelled = false;
+    setIcon(null);
     api
       .appIconData(prompt.appId)
       .then((d) => {

@@ -88,6 +88,9 @@ struct MemState {
     unlocked: HashMap<i64, UnlockedApp>,
     failure_log: HashMap<u32, Instant>,
     integrity_checked_at: HashMap<i64, Instant>,
+    tray_pid: Option<u32>,
+    tray_missing_since: Option<Instant>,
+    intentional_ui_exit: bool,
 }
 
 struct Agent {
@@ -137,6 +140,9 @@ fn main() {
             unlocked: HashMap::new(),
             failure_log: HashMap::new(),
             integrity_checked_at: HashMap::new(),
+            tray_pid: None,
+            tray_missing_since: None,
+            intentional_ui_exit: false,
         }),
         elevated: process_monitor::is_elevated(),
         reload_requested: AtomicBool::new(false),
@@ -327,8 +333,55 @@ fn reload_apps(agent: &Agent) {
     }
 }
 
+fn check_tray_watchdog(agent: &Arc<Agent>) {
+    let should_respawn = {
+        let mut mem = agent.mem.lock().unwrap();
+        if mem.intentional_ui_exit {
+            false
+        } else if let Some(pid) = mem.tray_pid {
+            if process_monitor::process_alive(pid) {
+                mem.tray_missing_since = None;
+                false
+            } else {
+                let first = *mem.tray_missing_since.get_or_insert_with(Instant::now);
+                // Short grace window so clean back-to-back updates/uninstalls do
+                // not race with a respawn.
+                if first.elapsed() >= Duration::from_millis(700) {
+                    mem.tray_pid = None;
+                    mem.tray_missing_since = None;
+                    true
+                } else {
+                    false
+                }
+            }
+        } else {
+            false
+        }
+    };
+    if should_respawn {
+        if let Some(ui) = ui_exe_path() {
+            if ui.is_file() {
+                let _ = process_monitor::spawn_detached_breakaway(
+                    &ui,
+                    &["--minimized"],
+                    agent.explicit_data_dir.as_deref(),
+                );
+                log_event(
+                    &agent.core,
+                    "agent_restarted",
+                    "warning",
+                    "Desktop tray shell stopped unexpectedly and was restarted by the protection agent.",
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+}
+
 fn monitor_loop(agent: Arc<Agent>) {
     let mut last_reload = Instant::now();
+    let mut last_watchdog = Instant::now();
     let mut last_mono = Instant::now();
     let mut last_wall = SystemTime::now();
     loop {
@@ -341,6 +394,10 @@ fn monitor_loop(agent: Arc<Agent>) {
         }
 
         let now = Instant::now();
+        if now.duration_since(last_watchdog) >= Duration::from_millis(500) {
+            check_tray_watchdog(&agent);
+            last_watchdog = now;
+        }
         let wall_now = SystemTime::now();
         // Detect system sleep/hibernate resume via wall-clock vs monotonic drift.
         let mono_secs = now.duration_since(last_mono).as_secs() as i64;
@@ -666,6 +723,20 @@ fn handle_request(agent: &Arc<Agent>, req: AgentRequest) -> AgentResponse {
         }
         AgentRequest::Shutdown => {
             agent.shutdown_requested.store(true, Ordering::SeqCst);
+            AgentResponse::Ok
+        }
+        AgentRequest::RegisterTray { pid } => {
+            let mut mem = agent.mem.lock().unwrap();
+            mem.tray_pid = Some(pid);
+            mem.tray_missing_since = None;
+            mem.intentional_ui_exit = false;
+            AgentResponse::Ok
+        }
+        AgentRequest::IntentionalUiExit => {
+            let mut mem = agent.mem.lock().unwrap();
+            mem.intentional_ui_exit = true;
+            mem.tray_pid = None;
+            mem.tray_missing_since = None;
             AgentResponse::Ok
         }
     }
