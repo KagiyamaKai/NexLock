@@ -215,6 +215,7 @@ pub fn authenticate_primary_ex(
 
     // Phase 3: persist attempt + events.
     let mut suspicious_description: Option<String> = None;
+    let mut intruder_trigger: Option<(usize, String)> = None;
     {
         let conn = core.db.lock();
         let (_, settings) = primary_lockout_with(&conn)?;
@@ -288,7 +289,23 @@ pub fn authenticate_primary_ex(
                     suspicious_description = Some(format!("{} consecutive failed authentication attempts.", st.failures));
                 }
             }
+            if settings.intruder_capture_enabled && st.failures >= settings.intruder_capture_threshold {
+                let reason = format!(
+                    "{} failed attempt(s) via {} ({})",
+                    st.failures, method, source
+                );
+                intruder_trigger = Some((settings.intruder_retention_limit as usize, reason));
+            }
         }
+    }
+
+    if let Some((retention_limit, reason)) = intruder_trigger {
+        crate::windows::intruder_capture::capture_intruder_async(
+            &core.data_dir,
+            Some(user.id),
+            reason,
+            retention_limit,
+        );
     }
 
     if let Some(desc) = suspicious_description {

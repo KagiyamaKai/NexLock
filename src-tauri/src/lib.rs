@@ -1362,10 +1362,51 @@ fn system_info(state: State<'_, AppState>) -> SystemInfo {
 }
 
 #[tauri::command]
-fn intruder_captures() -> Vec<IntruderCapture> {
-    // Intruder webcam capture is not implemented. The UI shows an honest
-    // "unavailable" state; no files are ever fabricated.
-    Vec::new()
+fn camera_available() -> bool {
+    nexlock_core::windows::intruder_capture::camera_available()
+}
+
+#[tauri::command]
+fn intruder_captures(state: State<'_, AppState>) -> CmdResult<Vec<IntruderCapture>> {
+    uid(&state)?;
+    nexlock_core::windows::intruder_capture::list_captures(&state.core).map_err(err)
+}
+
+#[tauri::command]
+fn intruder_capture_data(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    uid(&state)?;
+    nexlock_core::windows::intruder_capture::read_capture_data_url(&state.core, &id).map_err(err)
+}
+
+#[tauri::command]
+fn intruder_capture_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    uid(&state)?;
+    nexlock_core::windows::intruder_capture::delete_capture(&state.core, &id).map_err(err)
+}
+
+#[tauri::command]
+fn intruder_captures_clear(state: State<'_, AppState>) -> CmdResult<usize> {
+    uid(&state)?;
+    nexlock_core::windows::intruder_capture::clear_captures(&state.core).map_err(err)
+}
+
+#[tauri::command]
+async fn intruder_capture_test(state: State<'_, AppState>) -> CmdResult<IntruderCapture> {
+    let user_id = uid(&state)?;
+    let data_dir = state.core.data_dir.clone();
+    let retention = repo::get_app_settings(&state.core.db.lock()).intruder_retention_limit as usize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = Core::open(&data_dir).map_err(err)?;
+        nexlock_core::windows::intruder_capture::capture_and_store(
+            &core,
+            Some(user_id),
+            "Manual camera test",
+            retention,
+        )
+        .map_err(err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1733,7 +1774,12 @@ pub fn run() {
             cloud_queue,
             cloud_inbox,
             system_info,
+            camera_available,
             intruder_captures,
+            intruder_capture_data,
+            intruder_capture_delete,
+            intruder_captures_clear,
+            intruder_capture_test,
             open_support_url,
         ])
         .build(tauri::generate_context!())

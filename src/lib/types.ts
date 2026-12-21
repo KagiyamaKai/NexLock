@@ -484,3 +484,11 @@ export interface PinSetupInput {
   newPin: string;
   confirmPin: string;
 }
+
+export interface IntruderCapture {
+  id: string;
+  fileName: string;
+  capturedAt: string;
+  sizeBytes: number;
+  reason: string;
+}

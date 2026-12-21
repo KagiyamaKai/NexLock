@@ -143,11 +143,11 @@ optional cloud backend) - verification / packaging in progress**
 
 ## Known issues / open risks
 
-- Windows Hello / webcam / shell-link runtime behaviour unverified until built
-  and run on the target machine.
-- Intruder webcam capture is not implemented (no camera crate). UI shows an
-  honest "not available in this build" state; `intruder_captures` returns an
-  empty list.
+- Windows Hello / live webcam hardware capture / elevated task UAC flow
+  still need interactive runtime verification on a camera-equipped device.
+- Intruder webcam capture uses Windows Media Foundation (`captures/*.enc`
+  AES-256-GCM encrypted locally, retention-pruned); live webcam hardware frame
+  grab needs interactive verification via **Settings > Security > Test camera**.
 - The standard agent cannot terminate elevated processes; optional elevated
   agent task requires administrator approval via Task Scheduler.
 - The elevated task, tray behaviour, and autostart registry writes still need
@@ -182,7 +182,7 @@ optional cloud backend) - verification / packaging in progress**
 
 | Area | Result |
 | ---- | ------ |
-| `cargo test -p nexlock-core` | Pass: 31 lib + 24 security_flows + 11 offline_sync (+ 1 gated cloud_live skipped), 0 failed |
+| `cargo test -p nexlock-core` | Pass: 33 lib + 24 security_flows + 11 offline_sync (+ 1 gated cloud_live skipped), 0 failed |
 | `cargo check -p nexlock-core -p nexlock-agent` | Pass |
 | `cargo check -p nexlock` (Tauri shell) | Pass |
 | `npm run build` (tsc strict + vite) | Pass (`dist/` built) |
@@ -191,6 +191,6 @@ optional cloud backend) - verification / packaging in progress**
 | `cloud_live` integration test (desktop core -> backend -> Neon) | Pass: 1 test in 10.00s (re-verified; 4 test accounts pruned) |
 | Desktop debug build (`cargo build -p nexlock -p nexlock-agent`) | Pass (note: standalone exe requires `--features nexlock/custom-protocol`) |
 | Desktop release build (`cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol`) | Pass (embedded UI, `NEXLOCK.exe` ~7.1 MB, `nexlock-agent.exe` ~2.9 MB) |
-| Windows NSIS installer (`npm run tauri -- build --bundles nsis`) | Pass (`NEXLOCK_0.1.0_x64-setup.exe`, 3.12 MB; fresh-PC DB creation + `--uninstall-auth` + UAC elevated task & `--elevated-relaunch` support) |
+| Windows NSIS installer (`npm run tauri -- build --bundles nsis`) | Pass (`NEXLOCK_0.1.0_x64-setup.exe`, 3.25 MB; UAC elevation + encrypted intruder webcam capture) |
 | Release runtime smoke test & memory footprint | Pass: `0` WebView2 idle in tray (**47.3 MB** RAM / **10.5 MB** private); `--minimized` **43.1 MB** RAM / **8.6 MB** private; `ping`/`status` OK |
 | Local SMTP seeding (`nexlock_setup.exe seed-smtp` / `smtp-status` in real profile) | Pass (`source=custom`, encrypted); real email send pending |

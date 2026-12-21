@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   Bell,
+  Camera,
   Check,
   Cloud,
   ExternalLink,
@@ -15,22 +16,23 @@ import {
   RefreshCw,
   Save,
   Send,
-  Shield,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import type {
   AppSettings,
   BootstrapState,
+  IntruderCapture,
   SmtpSettingsInput,
   SmtpSettingsPublic,
   SystemInfo,
 } from "@/lib/types";
 import { useReauth } from "@/lib/useReauth";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import type { PageKey } from "@/components/Sidebar";
 import { CloudSyncCard } from "@/components/CloudSyncCard";
 import {
@@ -40,6 +42,7 @@ import {
   Card,
   CardContent,
   CardHeader,
+  Dialog,
   Field,
   Input,
   PageHeader,
@@ -47,6 +50,7 @@ import {
   PasswordInput,
   Select,
   SettingRow,
+  Spinner,
   Switch,
 } from "@/components/ui";
 
@@ -562,25 +566,7 @@ export function Settings({
                 />
               </SettingRow>
 
-              <div className="mt-2 rounded-lg border border-border bg-surface-muted px-3.5 py-3">
-                <div className="flex items-start gap-2.5">
-                  <Shield className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-medium text-foreground">Intruder webcam capture</div>
-                    <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-                      Not available in this build. NEXLOCK does not access your camera, and no capture files are ever
-                      created. The settings below are stored for a future release but currently have no effect.
-                    </div>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2 opacity-60">
-                      <span className="text-[12.5px] text-foreground">Enable intruder capture</span>
-                      <Switch checked={settings.intruderCaptureEnabled} disabled onCheckedChange={() => undefined} aria-label="Intruder capture (unavailable)" />
-                      <span className="ml-2 text-[12px] text-muted-foreground">after</span>
-                      <Input type="number" className="w-[64px]" value={settings.intruderCaptureThreshold} disabled readOnly />
-                      <span className="text-[12px] text-muted-foreground">failed attempts</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <IntruderCapturePanel settings={settings} onPatch={patched} />
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3.5 py-3">
                 <div className="flex items-center gap-2.5">
@@ -1010,7 +996,10 @@ function AboutCard() {
                 elevated apps.
               </li>
               <li>Changing the database, system clock, or NEXLOCK files from an administrator account is outside its control.</li>
-              <li>Intruder webcam capture is not available in this build. No camera access is performed.</li>
+              <li>
+                Intruder webcam capture runs locally only when enabled and a Windows camera is available; captured
+                photos stay encrypted in your local data folder and are never uploaded.
+              </li>
               <li>Google Authenticator codes are verified completely offline. Keep your phone's clock accurate.</li>
               <li>Email delivery depends on your SMTP provider; verification and recovery need email configured.</li>
             </ul>
@@ -1042,5 +1031,242 @@ function AboutCard() {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Intruder webcam capture panel + encrypted viewer
+// ---------------------------------------------------------------------------
+
+function IntruderCapturePanel({
+  settings,
+  onPatch,
+}: {
+  settings: AppSettings;
+  onPatch: <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => void;
+}) {
+  const [hasCamera, setHasCamera] = React.useState<boolean | null>(null);
+  const [captures, setCaptures] = React.useState<IntruderCapture[]>([]);
+  const [testing, setTesting] = React.useState(false);
+  const [viewerOpen, setViewerOpen] = React.useState(false);
+  const [previews, setPreviews] = React.useState<Record<string, string>>({});
+  const [loadingPreviews, setLoadingPreviews] = React.useState(false);
+  const [clearing, setClearing] = React.useState(false);
+
+  const loadMeta = React.useCallback(async () => {
+    try {
+      const [cam, list] = await Promise.all([api.cameraAvailable(), api.intruderCaptures()]);
+      setHasCamera(cam);
+      setCaptures(list);
+    } catch {
+      // ignore if session locked or camera query unsupported
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadMeta();
+  }, [loadMeta]);
+
+  const openViewer = async () => {
+    setViewerOpen(true);
+    setLoadingPreviews(true);
+    try {
+      const list = await api.intruderCaptures();
+      setCaptures(list);
+      const entries = await Promise.all(
+        list.map(async (c) => {
+          try {
+            const url = await api.intruderCaptureData(c.id);
+            return [c.id, url] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const next: Record<string, string> = {};
+      for (const pair of entries) {
+        if (pair) next[pair[0]] = pair[1];
+      }
+      setPreviews(next);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setLoadingPreviews(false);
+    }
+  };
+
+  const runTest = async () => {
+    setTesting(true);
+    try {
+      const created = await api.intruderCaptureTest();
+      toast.success("Test camera capture saved and encrypted.");
+      await loadMeta();
+      const url = await api.intruderCaptureData(created.id);
+      setPreviews((prev) => ({ ...prev, [created.id]: url }));
+      setViewerOpen(true);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const removeOne = async (id: string) => {
+    try {
+      await api.intruderCaptureDelete(id);
+      setCaptures((prev) => prev.filter((c) => c.id !== id));
+      setPreviews((prev) => {
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
+      toast.success("Capture deleted.");
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const clearAll = async () => {
+    setClearing(true);
+    try {
+      await api.intruderCapturesClear();
+      setCaptures([]);
+      setPreviews({});
+      toast.success("All captures cleared.");
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="mt-2 rounded-lg border border-border bg-surface-muted px-3.5 py-3">
+        <div className="flex items-start gap-2.5">
+          <Camera className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[13px] font-medium text-foreground">Intruder webcam capture</div>
+              {hasCamera !== null ? (
+                <Badge variant={hasCamera ? "success" : "warning"}>
+                  {hasCamera ? "Camera detected" : "No camera found"}
+                </Badge>
+              ) : null}
+            </div>
+            <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
+              Captures an encrypted local photo when failed unlock attempts reach your threshold. Captures are encrypted
+              with your local vault and never uploaded.
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <span className="text-[12.5px] text-foreground">Enable intruder capture</span>
+              <Switch
+                checked={settings.intruderCaptureEnabled}
+                onCheckedChange={(v) => onPatch("intruderCaptureEnabled", v)}
+                aria-label="Enable intruder capture"
+              />
+              <span className="ml-2 text-[12px] text-muted-foreground">after</span>
+              <Input
+                type="number"
+                min={1}
+                max={20}
+                className="w-[64px]"
+                value={settings.intruderCaptureThreshold}
+                onChange={(e) =>
+                  onPatch("intruderCaptureThreshold", Math.max(1, Math.min(20, Number(e.target.value) || 1)))
+                }
+                aria-label="Failed attempts before intruder capture"
+              />
+              <span className="text-[12px] text-muted-foreground">failed attempts, keep max</span>
+              <Input
+                type="number"
+                min={1}
+                max={100}
+                className="w-[68px]"
+                value={settings.intruderRetentionLimit}
+                onChange={(e) =>
+                  onPatch("intruderRetentionLimit", Math.max(1, Math.min(100, Number(e.target.value) || 1)))
+                }
+                aria-label="Maximum intruder captures to keep"
+              />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" loading={testing} onClick={runTest}>
+                <Camera className="h-3.5 w-3.5" /> Test camera
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => void openViewer()}>
+                <Eye className="h-3.5 w-3.5" /> View captures ({captures.length})
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <Dialog
+        open={viewerOpen}
+        onOpenChange={setViewerOpen}
+        title="Intruder captures"
+        description="Photos captured locally on failed unlock thresholds. Stored encrypted on this PC."
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            {captures.length > 0 ? (
+              <Button variant="secondary" size="sm" loading={clearing} onClick={clearAll}>
+                <Trash2 className="h-3.5 w-3.5" /> Clear all
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button variant="primary" size="sm" onClick={() => setViewerOpen(false)}>
+              Close
+            </Button>
+          </div>
+        }
+      >
+        {loadingPreviews ? (
+          <div className="flex items-center justify-center py-10">
+            <Spinner />
+          </div>
+        ) : captures.length === 0 ? (
+          <div className="py-6 text-center text-[13px] text-muted-foreground">
+            No intruder captures have been recorded yet.
+          </div>
+        ) : (
+          <div className="grid max-h-[60vh] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+            {captures.map((c) => (
+              <div key={c.id} className="overflow-hidden rounded-lg border border-border bg-surface-muted">
+                {previews[c.id] ? (
+                  <img
+                    src={previews[c.id]}
+                    alt={`Intruder capture at ${c.capturedAt}`}
+                    className="h-40 w-full object-cover bg-black"
+                  />
+                ) : (
+                  <div className="flex h-40 items-center justify-center text-[12px] text-muted-foreground">
+                    Preview unavailable
+                  </div>
+                )}
+                <div className="flex items-start justify-between gap-2 p-2.5">
+                  <div className="min-w-0">
+                    <div className="truncate text-[12.5px] font-medium text-foreground">
+                      {formatDateTime(c.capturedAt)}
+                    </div>
+                    <div className="truncate text-[11.5px] text-muted-foreground">{c.reason}</div>
+                    <div className="text-[11px] text-muted-foreground">{Math.max(1, Math.round(c.sizeBytes / 1024))} KB</div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void removeOne(c.id)}
+                    aria-label="Delete capture"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-danger" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Dialog>
+    </>
   );
 }

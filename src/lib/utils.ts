@@ -101,6 +101,8 @@ const EVENT_LABELS: Record<string, string> = {
   settings_changed: "Settings changed",
   profile_changed: "Profile changed",
   suspicious_activity: "Suspicious activity",
+  intruder_captured: "Intruder photo captured",
+  intruder_capture_failed: "Intruder capture skipped",
   cloud_sign_in: "Cloud account connected",
   cloud_sign_out: "Cloud account disconnected",
   session_revoked: "Session revoked",

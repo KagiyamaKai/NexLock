@@ -1,6 +1,7 @@
 pub mod discovery;
 pub mod file_info;
 pub mod icons;
+pub mod intruder_capture;
 pub mod process_monitor;
 pub mod registry;
 pub mod startup;
