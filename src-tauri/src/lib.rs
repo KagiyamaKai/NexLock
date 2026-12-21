@@ -374,7 +374,15 @@ fn register(
     password: String,
     confirm_password: String,
 ) -> CmdResult<RegisterResult> {
-    email_verify::register(&state.core, &email, &password, &confirm_password).map_err(err)
+    let res = email_verify::register(&state.core, &email, &password, &confirm_password).map_err(err)?;
+    // Automatically enable "Start agent with Windows" after registration so
+    // protection runs on sign-in right away (user can toggle it off anytime
+    // in Protection).
+    let agent = agent_exe_path();
+    if agent.is_file() {
+        let _ = startup::set_agent_autostart(true, &agent);
+    }
+    Ok(res)
 }
 
 #[tauri::command]

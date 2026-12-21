@@ -31,6 +31,8 @@
 !macro NSIS_HOOK_POSTINSTALL
   ; Auto-run NEXLOCK silently in the system tray when Windows starts
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NEXLOCK" '"$INSTDIR\NEXLOCK.exe" --minimized'
+  ; Auto-run the background protection agent at sign-in
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NEXLOCK Agent" '"$INSTDIR\nexlock-agent.exe"'
   ; Link "Support" in Windows Installed Apps to Ko-fi
   WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "https://ko-fi.com/kagiyama"
 !macroend

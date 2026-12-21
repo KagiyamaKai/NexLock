@@ -44,6 +44,15 @@ export function Onboarding({
   onGoUnlock: () => void;
 }) {
   const [step, setStep] = React.useState<Step>(initialStep === "verify" && bootstrap.hasAccount ? "verify" : "register");
+  const [agentAutostart, setAgentAutostart] = React.useState(false);
+
+  React.useEffect(() => {
+    if (step !== "done") return;
+    api
+      .agentStatus()
+      .then((s) => setAgentAutostart(!!s?.autostartEnabled))
+      .catch(() => undefined);
+  }, [step]);
 
   // Keep the flow in sync with deep-link verification done by the shell.
   React.useEffect(() => {
@@ -581,6 +590,7 @@ export function Onboarding({
                   ["PIN", bootstrap.pinEnabled],
                   ["Google Authenticator", bootstrap.mfaEnabled],
                   ["Windows Hello", bootstrap.helloEnabled],
+                  ["Start agent with Windows", agentAutostart],
                 ].map(([label, on]) => (
                   <div key={String(label)} className="flex items-center justify-between">
                     <span className="text-muted-foreground">{label}</span>
