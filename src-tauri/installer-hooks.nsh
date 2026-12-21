@@ -5,6 +5,24 @@
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ; Detect whether this is a fresh install, update, reinstall, or downgrade
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+  ${If} $0 == ""
+    DetailPrint "Installing NEXLOCK ${VERSION} (fresh installation)..."
+  ${Else}
+    nsis_tauri_utils::SemverCompare "${VERSION}" $0
+    Pop $1
+    ${If} $1 = 1
+      DetailPrint "Updating NEXLOCK from $0 to ${VERSION} (preserving account and settings)..."
+    ${ElseIf} $1 = 0
+      DetailPrint "Reinstalling / repairing NEXLOCK ${VERSION} (preserving account and settings)..."
+    ${ElseIf} $1 = -1
+      DetailPrint "Downgrading NEXLOCK from $0 to ${VERSION} (preserving account and settings)..."
+    ${Else}
+      DetailPrint "Updating NEXLOCK ($0 -> ${VERSION})..."
+    ${EndIf}
+  ${EndIf}
+
   ; Stop running instances so files can be updated cleanly
   nsExec::Exec 'taskkill /IM NEXLOCK.exe /F'
   nsExec::Exec 'taskkill /IM nexlock-agent.exe /F'
