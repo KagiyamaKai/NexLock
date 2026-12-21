@@ -32,6 +32,8 @@ pub enum AgentRequest {
     LockAll,
     /// Ask the agent to reload protected apps and rules from SQLite now.
     Reload,
+    /// Ask the running agent to exit cleanly (for switching to/from elevated mode).
+    Shutdown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

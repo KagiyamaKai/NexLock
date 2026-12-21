@@ -182,7 +182,7 @@ optional cloud backend) - verification / packaging in progress**
 
 | Area | Result |
 | ---- | ------ |
-| `cargo test -p nexlock-core` | Pass: 30 lib + 24 security_flows + 11 offline_sync (+ 1 gated cloud_live skipped), 0 failed |
+| `cargo test -p nexlock-core` | Pass: 31 lib + 24 security_flows + 11 offline_sync (+ 1 gated cloud_live skipped), 0 failed |
 | `cargo check -p nexlock-core -p nexlock-agent` | Pass |
 | `cargo check -p nexlock` (Tauri shell) | Pass |
 | `npm run build` (tsc strict + vite) | Pass (`dist/` built) |
@@ -191,6 +191,6 @@ optional cloud backend) - verification / packaging in progress**
 | `cloud_live` integration test (desktop core -> backend -> Neon) | Pass: 1 test in 10.00s (re-verified; 4 test accounts pruned) |
 | Desktop debug build (`cargo build -p nexlock -p nexlock-agent`) | Pass (note: standalone exe requires `--features nexlock/custom-protocol`) |
 | Desktop release build (`cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol`) | Pass (embedded UI, `NEXLOCK.exe` ~7.1 MB, `nexlock-agent.exe` ~2.9 MB) |
-| Windows NSIS installer (`npm run tauri -- build --bundles nsis`) | Pass (`NEXLOCK_0.1.0_x64-setup.exe`, ~3.0 MB; fresh-PC DB creation + `--uninstall-auth` empty-DB exit 0 verified) |
+| Windows NSIS installer (`npm run tauri -- build --bundles nsis`) | Pass (`NEXLOCK_0.1.0_x64-setup.exe`, 3.12 MB; fresh-PC DB creation + `--uninstall-auth` + UAC elevated task & `--elevated-relaunch` support) |
 | Release runtime smoke test & memory footprint | Pass: `0` WebView2 idle in tray (**47.3 MB** RAM / **10.5 MB** private); `--minimized` **43.1 MB** RAM / **8.6 MB** private; `ping`/`status` OK |
 | Local SMTP seeding (`nexlock_setup.exe seed-smtp` / `smtp-status` in real profile) | Pass (`source=custom`, encrypted); real email send pending |

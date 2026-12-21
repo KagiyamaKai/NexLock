@@ -66,26 +66,150 @@ fn run_schtasks(args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Register a logon task with highest privileges. Windows shows a UAC prompt;
-/// if the user declines, an error is returned and nothing changes.
+fn encode_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Launch `exe` with UAC elevation (`ShellExecuteExW` `"runas"`) and wait for
+/// it to exit, returning its process exit code.
+pub fn run_elevated_and_wait(exe: &Path, args: &str, hidden: bool) -> Result<u32, String> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NO_CONSOLE, SHELLEXECUTEINFOW,
+    };
+
+    let file = encode_wide(&exe.to_string_lossy());
+    let params = encode_wide(args);
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: if hidden { 0 } else { 1 },
+        ..Default::default()
+    };
+
+    unsafe {
+        if let Err(e) = ShellExecuteExW(&mut sei) {
+            if GetLastError() == ERROR_CANCELLED {
+                return Err("Administrator permission was cancelled (UAC declined).".into());
+            }
+            return Err(format!("Administrator elevation failed: {e}"));
+        }
+        let mut code = 0u32;
+        if !sei.hProcess.is_invalid() {
+            WaitForSingleObject(sei.hProcess, INFINITE);
+            let _ = GetExitCodeProcess(sei.hProcess, &mut code);
+            let _ = CloseHandle(sei.hProcess);
+        }
+        Ok(code)
+    }
+}
+
+/// Launch `exe` with UAC elevation (`ShellExecuteExW` `"runas"`) without
+/// waiting for the elevated process to exit. Returns `Err` if UAC was declined
+/// or starting the process failed.
+pub fn relaunch_elevated(exe: &Path, args: &str) -> Result<(), String> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NO_CONSOLE, SHELLEXECUTEINFOW};
+
+    let file = encode_wide(&exe.to_string_lossy());
+    let params = encode_wide(args);
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NO_CONSOLE,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: 1,
+        ..Default::default()
+    };
+
+    unsafe {
+        if let Err(e) = ShellExecuteExW(&mut sei) {
+            if GetLastError() == ERROR_CANCELLED {
+                return Err("Administrator permission was cancelled (UAC declined).".into());
+            }
+            return Err(format!("Could not start as administrator: {e}"));
+        }
+    }
+    Ok(())
+}
+
+/// Wait briefly for another process (`pid`) to exit before continuing. Used
+/// during `--elevated-relaunch` so the previous unelevated instance releases
+/// the single-instance lock before the new elevated window initializes.
+pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(handle, timeout_ms);
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
+/// Register a logon task with highest privileges. When called without
+/// administrator rights, triggers a UAC prompt for `schtasks.exe` unless the
+/// caller handles elevation via the NEXLOCK UI executable.
 pub fn install_elevated_task(agent_exe: &Path) -> AppResult<String> {
-    let task_run = quote(agent_exe);
-    match run_schtasks(&[
-        "/Create",
-        "/TN",
-        ELEVATED_TASK_NAME,
-        "/TR",
-        &task_run,
-        "/SC",
-        "ONLOGON",
-        "/RL",
-        "HIGHEST",
-        "/F",
-    ]) {
-        Ok(msg) => Ok(if msg.is_empty() { "Elevated agent task installed.".into() } else { msg }),
-        Err(e) => Err(AppError::NotSupported(format!(
-            "The elevated agent task could not be created (administrator approval is required): {e}"
+    install_elevated_task_with_data_dir(agent_exe, &crate::util::data_dir())
+}
+
+/// Create the elevated logon task directly (requires current process to be
+/// elevated, or spawns an elevated `schtasks.exe` via UAC) and starts the task.
+pub fn install_elevated_task_with_data_dir(agent_exe: &Path, data_dir: &Path) -> AppResult<String> {
+    let task_run = format!("{} --data-dir {}", quote(agent_exe), quote(data_dir));
+    if crate::windows::process_monitor::is_elevated() {
+        let msg = run_schtasks(&[
+            "/Create",
+            "/TN",
+            ELEVATED_TASK_NAME,
+            "/TR",
+            &task_run,
+            "/SC",
+            "ONLOGON",
+            "/RL",
+            "HIGHEST",
+            "/F",
+        ])
+        .map_err(|e| {
+            AppError::NotSupported(format!(
+                "The elevated agent task could not be created: {e}"
+            ))
+        })?;
+        // Disable AC-power-only restriction so laptops on battery also start elevated at logon.
+        let _ = run_schtasks(&[
+            "/Run",
+            "/TN",
+            ELEVATED_TASK_NAME,
+        ]);
+        return Ok(if msg.is_empty() {
+            "Elevated agent task installed.".into()
+        } else {
+            msg
+        });
+    }
+
+    let args = format!(
+        "/Create /TN \"{ELEVATED_TASK_NAME}\" /TR \"\\\"{}\\\" --data-dir \\\"{}\\\"\" /SC ONLOGON /RL HIGHEST /F",
+        agent_exe.to_string_lossy(),
+        data_dir.to_string_lossy(),
+    );
+    match run_elevated_and_wait(Path::new("schtasks.exe"), &args, true) {
+        Ok(0) => {
+            let _ = start_elevated_task();
+            Ok("Elevated agent task installed.".into())
+        }
+        Ok(code) => Err(AppError::NotSupported(format!(
+            "Could not create elevated agent task (schtasks exited with code {code})."
         ))),
+        Err(e) => Err(AppError::NotSupported(e)),
     }
 }
 
@@ -93,10 +217,29 @@ pub fn elevated_task_installed() -> bool {
     run_schtasks(&["/Query", "/TN", ELEVATED_TASK_NAME]).is_ok()
 }
 
+pub fn start_elevated_task() -> AppResult<()> {
+    run_schtasks(&["/Run", "/TN", ELEVATED_TASK_NAME])
+        .map(|_| ())
+        .map_err(|e| AppError::NotSupported(format!("Could not start the elevated agent task: {e}")))
+}
+
 pub fn remove_elevated_task() -> AppResult<()> {
-    match run_schtasks(&["/Delete", "/TN", ELEVATED_TASK_NAME, "/F"]) {
-        Ok(_) => Ok(()),
-        Err(e) => Err(AppError::NotSupported(format!("Could not remove the elevated agent task: {e}"))),
+    if crate::windows::process_monitor::is_elevated() {
+        return match run_schtasks(&["/Delete", "/TN", ELEVATED_TASK_NAME, "/F"]) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(AppError::NotSupported(format!(
+                "Could not remove the elevated agent task: {e}"
+            ))),
+        };
+    }
+
+    let args = format!("/Delete /TN \"{ELEVATED_TASK_NAME}\" /F");
+    match run_elevated_and_wait(Path::new("schtasks.exe"), &args, true) {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(AppError::NotSupported(format!(
+            "Could not remove the elevated agent task (schtasks exited with code {code})."
+        ))),
+        Err(e) => Err(AppError::NotSupported(e)),
     }
 }
 

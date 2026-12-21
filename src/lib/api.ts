@@ -213,6 +213,8 @@ export const api = {
   agentSetAutostart: (enabled: boolean) => call<void>("agent_set_autostart", { enabled }),
   agentInstallElevated: () => call<string>("agent_install_elevated"),
   agentRemoveElevated: () => call<void>("agent_remove_elevated"),
+  appElevated: () => call<boolean>("app_elevated"),
+  relaunchAsAdmin: () => call<void>("relaunch_as_admin"),
 
   cloudStatus: () => call<CloudSyncStatus>("cloud_status"),
   cloudSetServer: (serverUrl: string) =>

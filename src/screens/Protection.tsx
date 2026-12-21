@@ -54,6 +54,8 @@ export function Protection({
   const [apps, setApps] = React.useState<ProtectedApp[]>([]);
   const [starting, setStarting] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [elevatingUi, setElevatingUi] = React.useState(false);
+  const [appElevated, setAppElevated] = React.useState(false);
   const [confirmLock, setConfirmLock] = React.useState(false);
   const [profileDialog, setProfileDialog] = React.useState<{ mode: "create" } | { mode: "edit"; profile: Profile } | null>(null);
   const [deleting, setDeleting] = React.useState<Profile | null>(null);
@@ -62,10 +64,16 @@ export function Protection({
 
   const load = React.useCallback(async () => {
     try {
-      const [status, profs, list] = await Promise.all([api.agentStatus(), api.listProfiles(), api.listApps()]);
+      const [status, profs, list, isAdmin] = await Promise.all([
+        api.agentStatus(),
+        api.listProfiles(),
+        api.listApps(),
+        api.appElevated(),
+      ]);
       setAgent(status);
       setProfiles(profs);
       setApps(list);
+      setAppElevated(isAdmin);
     } catch (e) {
       toast.error(errorMessage(e));
     }
@@ -162,6 +170,16 @@ export function Protection({
       toast.error(errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const restartAsAdmin = async () => {
+    setElevatingUi(true);
+    try {
+      await api.relaunchAsAdmin();
+    } catch (e) {
+      toast.error(errorMessage(e));
+      setElevatingUi(false);
     }
   };
 
@@ -324,7 +342,7 @@ export function Protection({
                   </SettingRow>
                   <SettingRow
                     title="Elevated agent task (optional)"
-                    description="Runs the agent with administrator rights so it can also stop elevated protected apps. Requires administrator approval."
+                    description="Installs a highest-privilege Task Scheduler logon task and elevates the agent now so it can also stop elevated apps."
                   >
                     {agent.elevatedTaskInstalled ? (
                       <Button variant="secondary" size="sm" loading={busy} onClick={removeElevated}>
@@ -333,6 +351,18 @@ export function Protection({
                     ) : (
                       <Button variant="secondary" size="sm" loading={busy} onClick={installElevated}>
                         <ShieldAlert className="h-4 w-4" /> Install elevated task
+                      </Button>
+                    )}
+                  </SettingRow>
+                  <SettingRow
+                    title="Administrator mode (this session)"
+                    description="Reopens NEXLOCK with Windows UAC administrator rights and elevates the background agent immediately."
+                  >
+                    {appElevated ? (
+                      <Badge variant="success">Administrator</Badge>
+                    ) : (
+                      <Button variant="secondary" size="sm" loading={elevatingUi} onClick={restartAsAdmin}>
+                        <ShieldAlert className="h-4 w-4" /> Run as administrator
                       </Button>
                     )}
                   </SettingRow>

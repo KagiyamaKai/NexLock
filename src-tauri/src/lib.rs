@@ -122,10 +122,20 @@ fn agent_running() -> bool {
     pipe::agent_available()
 }
 
-fn ensure_agent_running() {
-    if agent_running() {
+fn shutdown_agent_and_wait() {
+    if !agent_running() {
         return;
     }
+    let _ = pipe::request_timeout(&AgentRequest::Shutdown, AGENT_TIMEOUT);
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(80));
+        if !agent_running() {
+            break;
+        }
+    }
+}
+
+fn spawn_agent_process() {
     let path = agent_exe_path();
     if !path.is_file() {
         return;
@@ -145,6 +155,31 @@ fn ensure_agent_running() {
             break;
         }
     }
+}
+
+fn ensure_agent_running() {
+    let ui_elevated = nexlock_core::windows::process_monitor::is_elevated();
+    if let Ok(AgentResponse::Status { status }) =
+        pipe::request_timeout(&AgentRequest::Status, AGENT_TIMEOUT)
+    {
+        if status.elevated || !ui_elevated {
+            return;
+        }
+        // Desktop app is elevated while the agent is still unelevated: shut it
+        // down so the replacement inherits administrator rights.
+        shutdown_agent_and_wait();
+    }
+
+    if startup::elevated_task_installed() && startup::start_elevated_task().is_ok() {
+        for _ in 0..25 {
+            std::thread::sleep(Duration::from_millis(100));
+            if agent_running() {
+                return;
+            }
+        }
+    }
+
+    spawn_agent_process();
 }
 
 fn trigger_sync(app: &AppHandle, force: bool) {
@@ -1155,21 +1190,85 @@ fn agent_set_autostart(enabled: bool) -> CmdResult<()> {
 }
 
 #[tauri::command]
-async fn agent_install_elevated() -> CmdResult<String> {
+async fn agent_install_elevated(state: State<'_, AppState>) -> CmdResult<String> {
     let path = agent_exe_path();
     if !path.is_file() {
         return Err(format!("The agent executable was not found at {}.", path.display()));
     }
-    tauri::async_runtime::spawn_blocking(move || startup::install_elevated_task(&path).map_err(err))
-        .await
-        .map_err(|e| e.to_string())?
+    let data_dir = state.core.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if nexlock_core::windows::process_monitor::is_elevated() {
+            shutdown_agent_and_wait();
+            let msg = startup::install_elevated_task_with_data_dir(&path, &data_dir).map_err(err)?;
+            for _ in 0..25 {
+                std::thread::sleep(Duration::from_millis(100));
+                if agent_running() {
+                    break;
+                }
+            }
+            return Ok(msg);
+        }
+        let ui_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let args = format!(
+            "--install-elevated-task --agent-exe \"{}\" --data-dir \"{}\"",
+            path.to_string_lossy(),
+            data_dir.to_string_lossy(),
+        );
+        let code = startup::run_elevated_and_wait(&ui_exe, &args, true)?;
+        if code != 0 {
+            return Err(format!(
+                "The elevated agent task could not be created (exit code {code})."
+            ));
+        }
+        Ok("Elevated agent task installed and started.".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn agent_remove_elevated() -> CmdResult<()> {
-    tauri::async_runtime::spawn_blocking(|| startup::remove_elevated_task().map_err(err))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(|| {
+        if nexlock_core::windows::process_monitor::is_elevated() {
+            startup::remove_elevated_task().map_err(err)?;
+            shutdown_agent_and_wait();
+            spawn_agent_process();
+            return Ok(());
+        }
+        let ui_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let code = startup::run_elevated_and_wait(&ui_exe, "--remove-elevated-task", true)?;
+        if code != 0 {
+            return Err(format!(
+                "Could not remove the elevated agent task (exit code {code})."
+            ));
+        }
+        spawn_agent_process();
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn app_elevated() -> bool {
+    nexlock_core::windows::process_monitor::is_elevated()
+}
+
+#[tauri::command]
+async fn relaunch_as_admin(app: AppHandle) -> CmdResult<()> {
+    if nexlock_core::windows::process_monitor::is_elevated() {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let pid = std::process::id();
+    tauri::async_runtime::spawn_blocking(move || {
+        let args = format!("--elevated-relaunch --wait-pid {pid}");
+        startup::relaunch_elevated(&exe, &args)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    app.exit(0);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1368,7 +1467,64 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn flag_value(args: &[String], name: &str) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == name {
+            return args.get(i + 1).cloned();
+        }
+        i += 1;
+    }
+    None
+}
+
 pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+
+    if args.iter().any(|a| a == "--install-elevated-task") {
+        let agent_path = flag_value(&args, "--agent-exe")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(agent_exe_path);
+        let dir = flag_value(&args, "--data-dir")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(nexlock_core::util::data_dir);
+        shutdown_agent_and_wait();
+        match startup::install_elevated_task_with_data_dir(&agent_path, &dir) {
+            Ok(_) => {
+                for _ in 0..25 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if agent_running() {
+                        break;
+                    }
+                }
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--remove-elevated-task") {
+        match startup::remove_elevated_task() {
+            Ok(()) => {
+                shutdown_agent_and_wait();
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--elevated-relaunch") {
+        if let Some(pid) = flag_value(&args, "--wait-pid").and_then(|s| s.parse::<u32>().ok()) {
+            startup::wait_for_pid_exit(pid, 5000);
+        }
+    }
+
     let data_dir = nexlock_core::util::data_dir();
     let core = match Core::open(&data_dir) {
         Ok(c) => Arc::new(c),
@@ -1379,7 +1535,6 @@ pub fn run() {
     };
     let state = AppState::new(core.clone());
 
-    let args: Vec<String> = std::env::args().collect();
     let launched_as_prompt = parse_lock_prompt_args(&args);
     let launched_as_uninstall_auth = parse_uninstall_auth_args(&args);
     let start_minimized = args.iter().any(|a| a == "--minimized");
@@ -1567,6 +1722,8 @@ pub fn run() {
             agent_set_autostart,
             agent_install_elevated,
             agent_remove_elevated,
+            app_elevated,
+            relaunch_as_admin,
             cloud_status,
             cloud_set_server,
             cloud_sign_in,

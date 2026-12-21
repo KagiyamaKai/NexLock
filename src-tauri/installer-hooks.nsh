@@ -169,4 +169,5 @@ FunctionEnd
   ; Remove Windows startup entries cleanly on uninstall
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NEXLOCK"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NEXLOCK Agent"
+  nsExec::Exec 'schtasks /Delete /TN "NEXLOCK Agent (Elevated)" /F'
 !macroend

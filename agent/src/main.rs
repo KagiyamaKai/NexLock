@@ -95,6 +95,26 @@ struct Agent {
     mem: Mutex<MemState>,
     elevated: bool,
     reload_requested: AtomicBool,
+    shutdown_requested: AtomicBool,
+    explicit_data_dir: Option<PathBuf>,
+}
+
+fn resolve_data_dir() -> (PathBuf, Option<PathBuf>) {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--data-dir" {
+            if let Some(dir) = args.next() {
+                if !dir.is_empty() {
+                    let p = PathBuf::from(dir);
+                    return (p.clone(), Some(p));
+                }
+            }
+        }
+    }
+    let explicit_env = std::env::var_os("NEXLOCK_DATA_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    (util::data_dir(), explicit_env)
 }
 
 fn main() {
@@ -104,7 +124,7 @@ fn main() {
         None => return,
     };
 
-    let data_dir = util::data_dir();
+    let (data_dir, explicit_data_dir) = resolve_data_dir();
     let core = match Core::open(&data_dir) {
         Ok(c) => Arc::new(c),
         Err(_) => return,
@@ -120,6 +140,8 @@ fn main() {
         }),
         elevated: process_monitor::is_elevated(),
         reload_requested: AtomicBool::new(false),
+        shutdown_requested: AtomicBool::new(false),
+        explicit_data_dir,
     });
 
     reload_apps(&agent);
@@ -310,7 +332,13 @@ fn monitor_loop(agent: Arc<Agent>) {
     let mut last_mono = Instant::now();
     let mut last_wall = SystemTime::now();
     loop {
+        if agent.shutdown_requested.load(Ordering::SeqCst) {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+        if agent.shutdown_requested.load(Ordering::SeqCst) {
+            break;
+        }
 
         let now = Instant::now();
         let wall_now = SystemTime::now();
@@ -459,7 +487,9 @@ fn monitor_loop(agent: Arc<Agent>) {
             };
             match action {
                 Some((true, _, _)) => create_prompt(&agent, &guard, pid),
-                Some((false, app_id, req_id)) => spawn_lock_prompt_ui(app_id, &req_id),
+                Some((false, app_id, req_id)) => {
+                    spawn_lock_prompt_ui(agent.explicit_data_dir.as_deref(), app_id, &req_id)
+                }
                 None => {}
             }
         }
@@ -532,7 +562,7 @@ fn create_prompt(agent: &Arc<Agent>, guard: &AppGuard, pid: u32) {
     let metadata = format!("{{\"appId\":{},\"pid\":{}}}", guard.app_id, pid);
     let desc = format!("Launch of {} was blocked pending authentication.", guard.app_name);
     log_event(&agent.core, "app_launch_blocked", "warning", &desc, Some(guard.app_id), Some(&metadata));
-    spawn_lock_prompt_ui(guard.app_id, &request_id);
+    spawn_lock_prompt_ui(agent.explicit_data_dir.as_deref(), guard.app_id, &request_id);
 }
 
 fn ui_exe_path() -> Option<PathBuf> {
@@ -545,20 +575,23 @@ fn ui_exe_path() -> Option<PathBuf> {
     Some(exe.parent()?.join("NEXLOCK.exe"))
 }
 
-fn spawn_lock_prompt_ui(app_id: i64, request_id: &str) {
+fn spawn_lock_prompt_ui(data_dir_override: Option<&std::path::Path>, app_id: i64, request_id: &str) {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let Some(ui) = ui_exe_path() else { return };
     if !ui.is_file() {
         return;
     }
-    let _ = Command::new(ui)
-        .arg("--lock-prompt")
+    let mut cmd = Command::new(ui);
+    cmd.arg("--lock-prompt")
         .arg(app_id.to_string())
         .arg("--request-id")
         .arg(request_id)
-        .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
-        .spawn();
+        .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+    if let Some(dir) = data_dir_override {
+        cmd.env("NEXLOCK_DATA_DIR", dir);
+    }
+    let _ = cmd.spawn();
 }
 
 fn log_event(
@@ -629,6 +662,10 @@ fn handle_request(agent: &Arc<Agent>, req: AgentRequest) -> AgentResponse {
         }
         AgentRequest::Reload => {
             reload_apps(agent);
+            AgentResponse::Ok
+        }
+        AgentRequest::Shutdown => {
+            agent.shutdown_requested.store(true, Ordering::SeqCst);
             AgentResponse::Ok
         }
     }

@@ -7,6 +7,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Name, Stream};
+#[cfg(windows)]
+use interprocess::os::windows::{
+    local_socket::ListenerOptionsExt,
+    security_descriptor::{AsSecurityDescriptorExt, BorrowedSecurityDescriptor, SecurityDescriptor},
+};
 
 use super::protocol::{AgentRequest, AgentResponse, AGENT_PIPE_NAME};
 
@@ -72,11 +77,40 @@ pub fn agent_available() -> bool {
 /// Run the agent-side pipe server. `handler` is invoked for every request
 /// (possibly from several connection threads concurrently, so it must be
 /// `Send + Sync`).
+/// Build a Windows security descriptor for the agent named pipe that grants
+/// Administrators and SYSTEM full access and allows Interactive Users (standard
+/// medium-integrity UI processes) read/write pipe access even when the agent
+/// is running elevated.
+#[cfg(windows)]
+fn pipe_security_descriptor() -> io::Result<SecurityDescriptor> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+
+    let mut raw_sd = PSECURITY_DESCRIPTOR::default();
+    let sddl = w!("D:(A;;GA;;;BA)(A;;GA;;;SY)(A;;GRGW;;;IU)S:(ML;;NW;;;ME)");
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &mut raw_sd, None)
+            .map_err(|e| io::Error::other(format!("SDDL conversion failed: {e}")))?;
+        let owned = BorrowedSecurityDescriptor::from_ptr(raw_sd.0).to_owned_sd();
+        let _ = LocalFree(Some(HLOCAL(raw_sd.0)));
+        owned
+    }
+}
+
 pub fn serve<F>(handler: F) -> io::Result<JoinHandle<()>>
 where
     F: Fn(AgentRequest) -> AgentResponse + Send + Sync + 'static,
 {
-    let listener = ListenerOptions::new().name(ns_name()?).create_sync()?;
+    let mut opts = ListenerOptions::new().name(ns_name()?);
+    #[cfg(windows)]
+    if let Ok(sd) = pipe_security_descriptor() {
+        opts = opts.security_descriptor(sd);
+    }
+    let listener = opts.create_sync()?;
     let handler = std::sync::Arc::new(handler);
     let handle = std::thread::Builder::new()
         .name("nexlock-agent-pipe".into())
@@ -156,5 +190,11 @@ mod tests {
         assert!(json.contains("\"type\":\"error\""));
         let back: AgentResponse = serde_json::from_str(&json).unwrap();
         assert_eq!(back.error_message(), Some("nope"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn builds_pipe_security_descriptor_for_elevated_and_standard_clients() {
+        pipe_security_descriptor().expect("SDDL should convert into a valid SecurityDescriptor");
     }
 }
