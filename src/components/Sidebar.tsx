@@ -1,3 +1,4 @@
+import * as React from "react";
 import {
   AppWindow,
   Bell,
@@ -36,20 +37,34 @@ export const NAV_ITEMS: { key: PageKey; label: string; icon: React.ComponentType
 ];
 
 export function LogoMark({ className }: { className?: string }) {
+  const gradId = React.useId();
   return (
     <svg viewBox="0 0 32 32" className={cn("h-7 w-7", className)} fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.92" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="1" />
+        </linearGradient>
+      </defs>
       <path
-        d="M16 3.2 27 7.4v8.2c0 6.6-4.4 11.3-11 13.2C9.4 26.9 5 22.2 5 15.6V7.4L16 3.2Z"
-        fill="var(--accent)"
+        d="M16 2.4c.7 0 1.45.2 2.12.44l8.68 3c1.06.37 1.75 1.32 1.75 2.44v6.56c0 7-4.68 11.94-11.55 14.69-.64.26-1.36.26-2 0C8.13 26.78 3.45 21.84 3.45 14.84V8.28c0-1.12.69-2.07 1.75-2.44l8.68-3C14.55 2.6 15.3 2.4 16 2.4Z"
+        fill={`url(#${gradId})`}
       />
-      <rect x="11.6" y="14.4" width="8.8" height="7.2" rx="1.8" fill="var(--accent-foreground)" />
       <path
-        d="M13.4 14.6v-2.1a2.6 2.6 0 0 1 5.2 0v2.1"
+        d="M16 3.5c.6 0 1.24.16 1.84.38l8.18 2.84c.74.26 1.23.92 1.23 1.7v6.42c0 6.3-4.22 10.8-10.45 13.33a1.9 1.9 0 0 1-1.6 0C8.97 25.64 4.75 21.14 4.75 14.84V8.42c0-.78.49-1.44 1.23-1.7l8.18-2.84c.6-.22 1.24-.38 1.84-.38Z"
+        stroke="white"
+        strokeOpacity="0.24"
+        strokeWidth="0.9"
+      />
+      <path
+        d="M12.55 14v-2.05a3.45 3.45 0 0 1 6.9 0V14"
         stroke="var(--accent-foreground)"
-        strokeWidth="1.9"
+        strokeWidth="2.05"
         strokeLinecap="round"
       />
-      <circle cx="16" cy="18" r="1.25" fill="var(--accent)" />
+      <rect x="10.75" y="13.55" width="10.5" height="8.3" rx="2.1" fill="var(--accent-foreground)" />
+      <circle cx="16" cy="16.9" r="1.15" fill="var(--accent)" />
+      <rect x="15.35" y="17.3" width="1.3" height="2.4" rx="0.65" fill="var(--accent)" />
     </svg>
   );
 }
