@@ -37,7 +37,7 @@ export function Authentication({
 }: {
   bootstrap: BootstrapState;
   refreshBootstrap: () => Promise<void>;
-  navigate: (page: PageKey) => void;
+  navigate: (page: PageKey, section?: string) => void;
 }) {
   const reauth = useReauth({
     mfaEnabled: bootstrap.mfaEnabled,
@@ -50,6 +50,7 @@ export function Authentication({
   const [pwOpen, setPwOpen] = React.useState(false);
   const [pinOpen, setPinOpen] = React.useState(false);
   const [emailOpen, setEmailOpen] = React.useState(false);
+  const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [helloBusy, setHelloBusy] = React.useState(false);
 
   const loadSessions = React.useCallback(async () => {
@@ -285,7 +286,18 @@ export function Authentication({
                 </div>
               ) : null}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {!bootstrap.emailVerified && bootstrap.hasAccount ? (
+                bootstrap.smtpConfigured ? (
+                  <Button variant="primary" onClick={() => setVerifyOpen(true)}>
+                    <Mail className="h-4 w-4" /> Verify email
+                  </Button>
+                ) : (
+                  <Button variant="primary" onClick={() => navigate("settings", "sec-email")}>
+                    <Mail className="h-4 w-4" /> Set up SMTP
+                  </Button>
+                )
+              ) : null}
               {bootstrap.pendingEmail ? (
                 <Button variant="secondary" onClick={() => setEmailOpen(true)}>
                   Finish email change
@@ -394,6 +406,19 @@ export function Authentication({
         bootstrap={bootstrap}
         reauth={reauth}
         onChanged={async () => {
+          await refreshBootstrap();
+        }}
+      />
+      <VerifyEmailDialog
+        open={verifyOpen}
+        onOpenChange={setVerifyOpen}
+        email={bootstrap.email ?? ""}
+        mfaEnabled={bootstrap.mfaEnabled}
+        onOpenMfa={() => {
+          setVerifyOpen(false);
+          navigate("mfa");
+        }}
+        onVerified={async () => {
           await refreshBootstrap();
         }}
       />
@@ -664,6 +689,164 @@ function PinDialog({
             />
           </Field>
         ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Verify registered email dialog
+// ---------------------------------------------------------------------------
+
+function VerifyEmailDialog({
+  open,
+  onOpenChange,
+  email,
+  mfaEnabled,
+  onOpenMfa,
+  onVerified,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  email: string;
+  mfaEnabled: boolean;
+  onOpenMfa: () => void;
+  onVerified: () => Promise<void>;
+}) {
+  const [code, setCode] = React.useState("");
+  const [resendIn, setResendIn] = React.useState(0);
+  const [sending, setSending] = React.useState(false);
+  const [verifying, setVerifying] = React.useState(false);
+  const [askMfa, setAskMfa] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setCode("");
+    setAskMfa(false);
+    setNotice(null);
+    setError(null);
+  }, [open]);
+
+  React.useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setInterval(() => setResendIn((s) => Math.max(0, s - 1)), 1000);
+    return () => clearInterval(t);
+  }, [resendIn > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sendCode = async () => {
+    setError(null);
+    setNotice(null);
+    setSending(true);
+    try {
+      const res = await api.resendVerification();
+      setResendIn(res.resendInSeconds || 0);
+      if (res.emailSent) {
+        setNotice(`Verification code sent to ${email}. Check your inbox (and spam folder).`);
+      } else {
+        setError(`Could not send verification email${res.sendError ? `: ${res.sendError}` : "."}`);
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const verify = async () => {
+    setError(null);
+    if (code.length !== 6) {
+      setError("Enter the 6-digit code from your email.");
+      return;
+    }
+    setVerifying(true);
+    try {
+      await api.verifyEmail(code);
+      toast.success(`Email address ${email} verified.`);
+      await onVerified();
+      if (!mfaEnabled) {
+        setAskMfa(true);
+      } else {
+        onOpenChange(false);
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  if (askMfa) {
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title="Email verified!"
+        description="Want to add Google Authenticator (MFA) for stronger protection?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>
+              Maybe later
+            </Button>
+            <Button variant="primary" onClick={onOpenMfa}>
+              <ShieldCheck className="h-4 w-4" /> Set up Google MFA
+            </Button>
+          </>
+        }
+      >
+        <Alert variant="success">
+          Your email address <span className="font-medium">{email}</span> is now verified. Adding Google Authenticator
+          gives you a strong second factor against unauthorized unlocks, quits, and uninstalls.
+        </Alert>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Verify your email address"
+      description={`Send a 6-digit verification code to ${email} and enter it below.`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={verifying}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={verifying} onClick={() => void verify()}>
+            Verify email
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3.5">
+        {notice ? <Alert variant="success">{notice}</Alert> : null}
+        {error ? <Alert>{error}</Alert> : null}
+        <div className="flex justify-center py-1">
+          <CodeInput value={code} onChange={setCode} autoFocus onEnter={() => void verify()} disabled={verifying} />
+        </div>
+        <div className="flex items-center justify-between text-[12.5px]">
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={sending}
+            disabled={resendIn > 0}
+            onClick={() => void sendCode()}
+          >
+            {resendIn > 0 ? `Send again (${resendIn}s)` : "Send verification code"}
+          </Button>
+          <button
+            type="button"
+            className="font-medium text-accent hover:underline"
+            onClick={async () => {
+              await onVerified();
+              onOpenChange(false);
+            }}
+          >
+            I verified via link
+          </button>
+        </div>
       </div>
     </Dialog>
   );

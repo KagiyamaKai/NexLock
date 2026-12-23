@@ -45,6 +45,10 @@ export function UnlockScreen({
   const [resetCode, setResetCode] = React.useState("");
   const [resetBusy, setResetBusy] = React.useState(false);
   const [resetError, setResetError] = React.useState<string | null>(null);
+  const credRef = React.useRef<HTMLInputElement>(null);
+  const focusCred = () => {
+    requestAnimationFrame(() => credRef.current?.focus());
+  };
 
   const locked = lockout > 0;
   const needsTotp = bootstrap.mfaRequiredForUnlock;
@@ -137,6 +141,7 @@ export function UnlockScreen({
     } catch (e) {
       setError(errorMessage(e));
       await syncLockout();
+      focusCred();
     } finally {
       setBusy(false);
     }
@@ -147,6 +152,8 @@ export function UnlockScreen({
     setError(null);
     if (v === "hello" && !needsTotp && !locked) {
       void submit("hello", "hello");
+    } else {
+      focusCred();
     }
   };
 
@@ -307,23 +314,27 @@ export function UnlockScreen({
             ) : method === "pin" ? (
               <Field label="PIN">
                 <Input
+                  ref={credRef}
                   type="password"
                   inputMode="numeric"
                   autoFocus
-                  disabled={locked || busy}
+                  disabled={locked}
+                  readOnly={busy}
                   value={credential}
                   onChange={(e) => setCredential(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                  onKeyDown={(e) => e.key === "Enter" && submit()}
+                  onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
                 />
               </Field>
             ) : (
               <Field label="Master password">
                 <PasswordInput
+                  ref={credRef}
                   autoFocus
-                  disabled={locked || busy}
+                  disabled={locked}
+                  readOnly={busy}
                   value={credential}
                   onChange={(e) => setCredential(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && submit()}
+                  onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
                 />
               </Field>
             )}
@@ -333,11 +344,12 @@ export function UnlockScreen({
                 <Input
                   inputMode="numeric"
                   placeholder="6-digit code"
-                  disabled={locked || busy}
+                  disabled={locked}
+                  readOnly={busy}
                   className="font-mono tracking-[0.3em] max-w-[180px]"
                   value={totp}
                   onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  onKeyDown={(e) => e.key === "Enter" && submit()}
+                  onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
                 />
               </Field>
             ) : null}

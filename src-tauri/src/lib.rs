@@ -349,6 +349,58 @@ fn uninstall_verify(
     Ok(())
 }
 
+fn show_quit_auth_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("quit-auth") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return;
+    }
+    let _ = tauri::WebviewWindowBuilder::new(
+        app,
+        "quit-auth",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("Quit NEXLOCK - Verify identity")
+    .inner_size(430.0, 440.0)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .center()
+    .always_on_top(true)
+    .build();
+}
+
+#[tauri::command]
+fn quit_verify(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    method: String,
+    credential: String,
+    totp: Option<String>,
+    recovery_code: Option<String>,
+) -> CmdResult<()> {
+    authentication_service::authorize_quit(
+        &state.core,
+        &method,
+        &credential,
+        totp.as_deref(),
+        recovery_code.as_deref(),
+    )
+    .map_err(err)?;
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    let _ = pipe::request_timeout(&AgentRequest::IntentionalUiExit, AGENT_TIMEOUT);
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_cancel(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("quit-auth") {
+        let _ = win.close();
+    }
+}
+
 #[tauri::command]
 fn uninstall_cancel(app: AppHandle) {
     UNINSTALL_AUTHORIZED.store(false, Ordering::SeqCst);
@@ -839,6 +891,45 @@ fn test_smtp(state: State<'_, AppState>) -> CmdResult<serde_json::Value> {
     let user_id = uid(&state)?;
     let out = email_service::send_test_email(&state.core, user_id).map_err(err)?;
     Ok(serde_json::json!({ "sent": out.sent, "error": out.error }))
+}
+
+#[tauri::command]
+fn get_smtp_onboarding(state: State<'_, AppState>) -> CmdResult<SmtpSettingsPublic> {
+    if !smtp::can_manage_smtp_onboarding(&state.core) && uid(&state).is_err() {
+        return Err("Unlock NEXLOCK to view SMTP settings.".into());
+    }
+    Ok(smtp::public_smtp_settings(&state.core))
+}
+
+#[tauri::command]
+fn save_smtp_onboarding(
+    state: State<'_, AppState>,
+    input: SmtpSettingsInput,
+) -> CmdResult<SmtpSettingsPublic> {
+    if !smtp::can_configure_smtp_onboarding(&state.core) && uid(&state).is_err() {
+        return Err("SMTP is already configured. Unlock NEXLOCK to change it.".into());
+    }
+    smtp::save_smtp_settings(&state.core, &input).map_err(err)
+}
+
+#[tauri::command]
+fn test_smtp_onboarding(state: State<'_, AppState>) -> CmdResult<serde_json::Value> {
+    if !smtp::can_manage_smtp_onboarding(&state.core) && uid(&state).is_err() {
+        return Err("Unlock NEXLOCK to send a test email.".into());
+    }
+    let out = smtp::send_onboarding_test_email(&state.core).map_err(err)?;
+    Ok(serde_json::json!({ "sent": out.sent, "error": out.error }))
+}
+
+#[tauri::command]
+fn skip_smtp_setup(state: State<'_, AppState>) -> CmdResult<()> {
+    if !smtp::can_manage_smtp_onboarding(&state.core) && uid(&state).is_err() {
+        return Err("Unlock NEXLOCK to change email preferences.".into());
+    }
+    if !smtp::smtp_configured(&state.core) {
+        smtp::set_smtp_skipped(&state.core, true).map_err(err)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1363,6 +1454,36 @@ async fn guard_service_remove() -> CmdResult<()> {
 }
 
 #[tauri::command]
+async fn guard_service_start() -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        if nexlock_core::windows::process_monitor::is_elevated() {
+            return startup::start_guard_service().map_err(err);
+        }
+        let ui_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let code = startup::run_elevated_and_wait(&ui_exe, "--start-guard-service", true)?;
+        if code != 0 {
+            let (_, _, detail) = startup::guard_service_status_detail();
+            return Err(format!(
+                "Could not start the Windows Guard Service (exit code {code}): {detail}"
+            ));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn guard_service_diagnose() -> serde_json::Value {
+    let (installed, running, detail) = startup::guard_service_status_detail();
+    serde_json::json!({
+        "installed": installed,
+        "running": running,
+        "detail": detail,
+    })
+}
+
+#[tauri::command]
 fn app_elevated() -> bool {
     nexlock_core::windows::process_monitor::is_elevated()
 }
@@ -1525,14 +1646,64 @@ async fn intruder_capture_test(state: State<'_, AppState>) -> CmdResult<Intruder
 }
 
 #[tauri::command]
+fn get_intruder_capture_onboarding(state: State<'_, AppState>) -> CmdResult<bool> {
+    if !smtp::can_manage_smtp_onboarding(&state.core) && uid(&state).is_err() {
+        return Err("Unlock NEXLOCK to view intruder capture settings.".into());
+    }
+    Ok(repo::get_app_settings(&state.core.db.lock()).intruder_capture_enabled)
+}
+
+#[tauri::command]
+fn set_intruder_capture_onboarding(state: State<'_, AppState>, enabled: bool) -> CmdResult<bool> {
+    if !smtp::can_manage_smtp_onboarding(&state.core) && uid(&state).is_err() {
+        return Err("Unlock NEXLOCK to change intruder capture settings.".into());
+    }
+    let conn = state.core.db.lock();
+    repo::set_bool(&conn, "intruder_capture_enabled", enabled).map_err(err)?;
+    Ok(enabled)
+}
+
+#[tauri::command]
+async fn intruder_capture_test_email(state: State<'_, AppState>) -> CmdResult<serde_json::Value> {
+    let user_id = uid(&state)?;
+    let data_dir = state.core.data_dir.clone();
+    let retention = repo::get_app_settings(&state.core.db.lock()).intruder_retention_limit as usize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = Core::open(&data_dir).map_err(err)?;
+        let (capture, email_sent, email_error) =
+            nexlock_core::windows::intruder_capture::capture_and_email_test(
+                &core,
+                user_id,
+                retention,
+            )
+            .map_err(err)?;
+        Ok(serde_json::json!({
+            "capture": capture,
+            "emailSent": email_sent,
+            "emailError": email_error,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn open_support_url() -> CmdResult<()> {
-    const URL: &str = "https://ko-fi.com/kagiyama";
+    open_external_url("https://ko-fi.com/kagiyama")
+}
+
+#[tauri::command]
+fn open_github_url() -> CmdResult<()> {
+    open_external_url("https://github.com/KagiyamaKai/NexLock")
+}
+
+fn open_external_url(url: &str) -> CmdResult<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", URL])
+            .args(["url.dll,FileProtocolHandler", url])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Could not open browser: {e}"))?;
@@ -1601,17 +1772,16 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 let _ = pipe::request_timeout(&AgentRequest::LockAll, AGENT_TIMEOUT);
             }
             "quit" => {
-                // While locked with an active local account, do not let someone
-                // silently dismiss the tray icon via Quit without unlocking.
-                let is_locked_account = app
+                // Always require fresh authentication (primary credential +
+                // Google Authenticator MFA if enabled) before quitting from the
+                // tray whenever a local account exists — even if the dashboard
+                // is currently unlocked.
+                let has_user = app
                     .try_state::<AppState>()
-                    .map(|s| {
-                        let has_user = repo::get_user(&s.core.db.lock()).ok().flatten().is_some();
-                        has_user && uid(&s).is_err()
-                    })
+                    .map(|s| repo::get_user(&s.core.db.lock()).ok().flatten().is_some())
                     .unwrap_or(false);
-                if is_locked_account {
-                    show_main_window(app);
+                if has_user {
+                    show_quit_auth_window(app);
                 } else {
                     SHUTTING_DOWN.store(true, Ordering::SeqCst);
                     let _ = pipe::request_timeout(&AgentRequest::IntentionalUiExit, AGENT_TIMEOUT);
@@ -1894,6 +2064,8 @@ pub fn run() {
             uninstall_send_email_code,
             uninstall_verify,
             uninstall_cancel,
+            quit_verify,
+            quit_cancel,
             login,
             logout,
             set_public_theme,
@@ -1944,6 +2116,10 @@ pub fn run() {
             get_smtp_settings,
             save_smtp_settings,
             test_smtp,
+            get_smtp_onboarding,
+            save_smtp_onboarding,
+            test_smtp_onboarding,
+            skip_smtp_setup,
             get_notification_prefs,
             save_notification_prefs,
             list_apps,
@@ -1981,6 +2157,8 @@ pub fn run() {
             agent_remove_elevated,
             guard_service_install,
             guard_service_remove,
+            guard_service_start,
+            guard_service_diagnose,
             app_elevated,
             relaunch_as_admin,
             cloud_status,
@@ -1998,7 +2176,11 @@ pub fn run() {
             intruder_capture_delete,
             intruder_captures_clear,
             intruder_capture_test,
+            intruder_capture_test_email,
+            get_intruder_capture_onboarding,
+            set_intruder_capture_onboarding,
             open_support_url,
+            open_github_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NEXLOCK")

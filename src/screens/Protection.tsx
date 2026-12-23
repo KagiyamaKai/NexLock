@@ -56,6 +56,7 @@ export function Protection({
   const [busy, setBusy] = React.useState(false);
   const [elevatingUi, setElevatingUi] = React.useState(false);
   const [appElevated, setAppElevated] = React.useState(false);
+  const [guardDiag, setGuardDiag] = React.useState<string | null>(null);
   const [confirmLock, setConfirmLock] = React.useState(false);
   const [profileDialog, setProfileDialog] = React.useState<{ mode: "create" } | { mode: "edit"; profile: Profile } | null>(null);
   const [deleting, setDeleting] = React.useState<Profile | null>(null);
@@ -194,6 +195,39 @@ export function Protection({
       await load();
     } catch (e) {
       toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyGuardService = async () => {
+    setBusy(true);
+    try {
+      const diag = await api.guardServiceDiagnose();
+      if (!diag.installed) {
+        setGuardDiag("Service is not installed. Click Install guard service to set it up.");
+        return;
+      }
+      if (diag.running) {
+        setGuardDiag(null);
+        toast.success("Windows Guard Service is running normally.");
+        await load();
+        return;
+      }
+      setGuardDiag(`Windows reported: ${diag.detail}. Attempting to start...`);
+      await api.guardServiceStart();
+      const after = await api.guardServiceDiagnose();
+      if (after.running) {
+        setGuardDiag(null);
+        toast.success("Windows Guard Service started successfully.");
+      } else {
+        setGuardDiag(`Service is still stopped: ${after.detail}. Check Windows Event Viewer (Application/System) for NEXLOCKGuard.`);
+      }
+      await load();
+    } catch (e) {
+      const msg = errorMessage(e);
+      setGuardDiag(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -355,7 +389,7 @@ export function Protection({
                     <Lock className="h-4 w-4" /> Lock all applications
                   </Button>
                 </div>
-                <div className="border-t border-border pt-2">
+                <div className="border-t border-border pt-1">
                   <SettingRow
                     title="Start agent with Windows"
                     description="Runs nexlock-agent.exe at sign-in for this Windows user."
@@ -382,23 +416,37 @@ export function Protection({
                   </SettingRow>
                   <SettingRow
                     title="Windows Guard Service (Auto-Recovery)"
-                    description="Runs NEXLOCKGuard in the background as a Windows Service and automatically wakes and restarts the guard if stopped in Task Manager."
-                  >
-                    {agent.guardServiceInstalled ? (
-                      <div className="flex items-center gap-2">
+                    badge={
+                      agent.guardServiceInstalled ? (
                         <Badge variant={agent.guardServiceRunning ? "success" : "warning"}>
                           {agent.guardServiceRunning ? "Running" : "Stopped"}
                         </Badge>
+                      ) : undefined
+                    }
+                    description="Runs NEXLOCKGuard in the background as a Windows Service and automatically wakes and restarts the guard if stopped in Task Manager."
+                  >
+                    {agent.guardServiceInstalled ? (
+                      <>
+                        {!agent.guardServiceRunning ? (
+                          <Button variant="primary" size="sm" loading={busy} onClick={verifyGuardService}>
+                            <Play className="h-3.5 w-3.5" /> Verify &amp; start
+                          </Button>
+                        ) : null}
                         <Button variant="secondary" size="sm" loading={busy} onClick={removeGuardService}>
                           Remove service
                         </Button>
-                      </div>
+                      </>
                     ) : (
                       <Button variant="secondary" size="sm" loading={busy} onClick={installGuardService}>
                         <ShieldCheck className="h-4 w-4" /> Install guard service
                       </Button>
                     )}
                   </SettingRow>
+                  {guardDiag ? (
+                    <Alert variant="warning" className="my-2">
+                      {guardDiag}
+                    </Alert>
+                  ) : null}
                   <SettingRow
                     title="Administrator mode (this session)"
                     description="Reopens NEXLOCK with Windows UAC administrator rights and elevates the background agent immediately."

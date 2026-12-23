@@ -78,6 +78,8 @@ export function Sidebar({
   protectionPaused,
   agentRunning,
   cloud,
+  smtpConfigured = true,
+  mfaEnabled = true,
 }: {
   page: PageKey;
   onNavigate: (page: PageKey) => void;
@@ -87,6 +89,8 @@ export function Sidebar({
   protectionPaused: boolean;
   agentRunning: boolean;
   cloud?: { enabled: boolean; signedIn: boolean; online: boolean } | null;
+  smtpConfigured?: boolean;
+  mfaEnabled?: boolean;
 }) {
   const statusLabel = !agentRunning ? "Agent offline" : protectionPaused ? "Paused" : "Active";
   const cloudOffline = !!cloud && cloud.enabled && cloud.signedIn && !cloud.online;
@@ -136,6 +140,24 @@ export function Sidebar({
                 >
                   {unread > 99 ? "99+" : unread}
                 </span>
+              ) : null}
+              {item.key === "settings" && !smtpConfigured ? (
+                <span
+                  title="SMTP email alerts not configured"
+                  className={cn(
+                    "ml-auto h-2 w-2 shrink-0 rounded-full bg-warning",
+                    collapsed && "absolute right-1.5 top-1.5 ml-0",
+                  )}
+                />
+              ) : null}
+              {item.key === "mfa" && !mfaEnabled ? (
+                <span
+                  title="Google Authenticator MFA not enabled"
+                  className={cn(
+                    "ml-auto h-2 w-2 shrink-0 rounded-full bg-warning",
+                    collapsed && "absolute right-1.5 top-1.5 ml-0",
+                  )}
+                />
               ) : null}
             </button>
           );

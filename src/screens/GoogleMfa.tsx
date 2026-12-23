@@ -125,9 +125,9 @@ export function GoogleMfa({
     reauth.require({
       title: "Set up Google Authenticator",
       description:
-        "Confirm your identity first. You will then scan a QR code and verify a 6-digit code to finish enrollment.",
+        "Confirm your master password first. You will then scan a QR code and verify a 6-digit code to finish enrollment.",
       confirmLabel: "Show QR code",
-      methods: ["password", "pin", "hello"],
+      methods: ["password"],
       run: async (r) => {
         try {
           const e = await api.mfaBeginEnrollment(r);

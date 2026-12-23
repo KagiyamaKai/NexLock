@@ -299,6 +299,7 @@ pub fn authenticate_primary_ex(
         }
     }
 
+    let will_capture_intruder = intruder_trigger.is_some();
     if let Some((retention_limit, reason)) = intruder_trigger {
         crate::windows::intruder_capture::capture_intruder_async(
             &core.data_dir,
@@ -309,7 +310,24 @@ pub fn authenticate_primary_ex(
     }
 
     if let Some(desc) = suspicious_description {
-        monitoring_service::handle_suspicious_activity(core, Some(user.id), &desc);
+        if will_capture_intruder && smtp_configured(core) {
+            // Record the suspicious-activity event here; the intruder capture
+            // thread sends the single alert email (with JPEG photo attached).
+            let conn = core.db.lock();
+            let _ = repo::insert_event(
+                &conn,
+                &repo::NewEvent {
+                    user_id: Some(user.id),
+                    event_type: "suspicious_activity",
+                    severity: "critical",
+                    description: &desc,
+                    app_id: None,
+                    metadata: Some("{\"source\":\"auth_monitor\"}"),
+                },
+            );
+        } else {
+            monitoring_service::handle_suspicious_activity(core, Some(user.id), &desc);
+        }
     }
 
     if verified {
@@ -494,6 +512,7 @@ pub fn bootstrap(core: &Core, app_version: &str) -> AppResult<BootstrapState> {
         recovery_flow_available: false,
         mfa_required_for_unlock: false,
         smtp_configured: false,
+        smtp_skipped: false,
         cloud_enabled: repo::get_bool(&conn, "cloud_enabled", false),
         cloud_signed_in: repo::get_raw(&conn, "cloud_refresh_token_enc")?.is_some(),
     };
@@ -511,6 +530,7 @@ pub fn bootstrap(core: &Core, app_version: &str) -> AppResult<BootstrapState> {
     drop(conn);
     state.hello_available = windows_hello::is_available();
     state.smtp_configured = smtp_configured(core);
+    state.smtp_skipped = !state.smtp_configured && crate::email::smtp::smtp_skipped(core);
     state.recovery_flow_available = state.smtp_configured && state.has_account;
     Ok(state)
 }
@@ -757,4 +777,57 @@ fn log_uninstall_event(core: &Core, user_id: Option<i64>, event_type: &str, seve
             metadata: None,
         },
     );
+}
+
+/// Authorize quitting NEXLOCK from the system tray (whether the dashboard is
+/// currently locked or unlocked):
+/// - No local account -> allow immediately.
+/// - Primary credential (password / PIN / Windows Hello) required.
+/// - If Google MFA is enabled -> valid TOTP or single-use recovery code required.
+pub fn authorize_quit(
+    core: &Core,
+    method: &str,
+    credential: &str,
+    totp: Option<&str>,
+    recovery_code: Option<&str>,
+) -> AppResult<()> {
+    let has_account = { repo::get_user(&core.db.lock())?.is_some() };
+    if !has_account {
+        return Ok(());
+    }
+
+    let user = match authenticate_primary_ex(core, method, credential, "quit_auth", false) {
+        Ok(u) => u,
+        Err(e) => {
+            log_uninstall_event(core, None, "quit_denied", "warning", "Quit denied: primary authentication failed.");
+            return Err(e);
+        }
+    };
+
+    if mfa_service::is_enabled(core, user.id)? {
+        let rc = recovery_code.unwrap_or("").trim();
+        let tc = totp.unwrap_or("").trim();
+        let mfa_res = if !rc.is_empty() {
+            mfa_service::use_recovery_code(core, user.id, rc)
+        } else if !tc.is_empty() {
+            mfa_service::verify_totp(core, user.id, tc, "quit_auth")
+        } else {
+            Err(AppError::Unauthorized(
+                "Enter your Google Authenticator code (or a recovery code) to quit.".into(),
+            ))
+        };
+        if let Err(e) = mfa_res {
+            log_uninstall_event(core, Some(user.id), "quit_denied", "warning", "Quit denied: MFA verification failed.");
+            return Err(e);
+        }
+    }
+
+    log_uninstall_event(
+        core,
+        Some(user.id),
+        "quit_authorized",
+        "warning",
+        "Quitting NEXLOCK from the system tray was authorized.",
+    );
+    Ok(())
 }

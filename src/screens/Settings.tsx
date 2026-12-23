@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { SMTP_PRESETS, type SmtpPreset } from "@/lib/smtpPresets";
 import type {
   AppSettings,
   BootstrapState,
@@ -103,11 +104,13 @@ export function Settings({
   refreshBootstrap,
   onSettingsApplied,
   onOpenPage,
+  initialSection,
 }: {
   bootstrap: BootstrapState;
   refreshBootstrap: () => Promise<void>;
   onSettingsApplied: (settings: AppSettings) => void;
   onOpenPage: (page: PageKey) => void;
+  initialSection?: string | null;
 }) {
   const reauth = useReauth({
     mfaEnabled: bootstrap.mfaEnabled,
@@ -136,6 +139,15 @@ export function Settings({
   React.useEffect(() => {
     void load();
   }, [load]);
+
+  React.useEffect(() => {
+    if (!initialSection || !settings) return;
+    setActiveSection(initialSection);
+    const t = setTimeout(() => {
+      document.getElementById(initialSection)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [initialSection, settings !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dirty = React.useMemo(() => {
     if (!settings || !savedSettings) return false;
@@ -577,7 +589,7 @@ export function Settings({
                 />
               </SettingRow>
 
-              <IntruderCapturePanel settings={settings} onPatch={patched} />
+              <IntruderCapturePanel settings={settings} smtpConfigured={bootstrap.smtpConfigured} onPatch={patched} />
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3.5 py-3">
                 <div className="flex items-center gap-2.5">
@@ -686,6 +698,7 @@ function EmailSmtpCard({
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [advanced, setAdvanced] = React.useState(false);
+  const [presetTip, setPresetTip] = React.useState<string | null>(null);
 
   const applyInfo = (p: SmtpSettingsPublic) => {
     setInfo(p);
@@ -708,15 +721,16 @@ function EmailSmtpCard({
       .catch((e) => setError(errorMessage(e)));
   }, []);
 
-  const presetGmail = () => {
+  const applyPreset = (p: SmtpPreset) => {
     setForm((f) => ({
       ...f,
-      host: "smtp.gmail.com",
-      port: 465,
-      tlsMode: "tls",
+      host: p.host,
+      port: p.port,
+      tlsMode: p.tlsMode,
       username: f.username || f.senderEmail,
       senderEmail: f.senderEmail || f.username,
     }));
+    setPresetTip(p.tip);
     setAdvanced(true);
   };
 
@@ -816,13 +830,18 @@ function EmailSmtpCard({
         {error ? <Alert>{error}</Alert> : null}
         {notice ? <Alert variant="success">{notice}</Alert> : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={presetGmail}>
-            Use Gmail preset (smtp.gmail.com:465)
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setAdvanced((v) => !v)}>
-            {advanced ? "Hide server details" : "Edit server details"}
-          </Button>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SMTP_PRESETS.map((p) => (
+              <Button key={p.id} variant="secondary" size="sm" onClick={() => applyPreset(p)}>
+                {p.label}
+              </Button>
+            ))}
+            <Button variant="ghost" size="sm" onClick={() => setAdvanced((v) => !v)}>
+              {advanced ? "Hide server details" : "Edit server details"}
+            </Button>
+          </div>
+          {presetTip ? <div className="text-[11.5px] text-muted-foreground">{presetTip}</div> : null}
         </div>
 
         {advanced || !configured ? (
@@ -1008,8 +1027,9 @@ function AboutCard() {
               </li>
               <li>Changing the database, system clock, or NEXLOCK files from an administrator account is outside its control.</li>
               <li>
-                Intruder webcam capture runs locally only when enabled and a Windows camera is available; captured
-                photos stay encrypted in your local data folder and are never uploaded.
+                Intruder webcam capture runs locally when enabled and a Windows camera is available; captured photos
+                stay encrypted in your local data folder, and if SMTP is configured they are emailed directly to your
+                registered address on failed unlock alerts.
               </li>
               <li>Google Authenticator codes are verified completely offline. Keep your phone's clock accurate.</li>
               <li>Email delivery depends on your SMTP provider; verification and recovery need email configured.</li>
@@ -1051,14 +1071,17 @@ function AboutCard() {
 
 function IntruderCapturePanel({
   settings,
+  smtpConfigured,
   onPatch,
 }: {
   settings: AppSettings;
+  smtpConfigured: boolean;
   onPatch: <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => void;
 }) {
   const [hasCamera, setHasCamera] = React.useState<boolean | null>(null);
   const [captures, setCaptures] = React.useState<IntruderCapture[]>([]);
   const [testing, setTesting] = React.useState(false);
+  const [testingEmail, setTestingEmail] = React.useState(false);
   const [viewerOpen, setViewerOpen] = React.useState(false);
   const [previews, setPreviews] = React.useState<Record<string, string>>({});
   const [loadingPreviews, setLoadingPreviews] = React.useState(false);
@@ -1122,6 +1145,25 @@ function IntruderCapturePanel({
     }
   };
 
+  const runTestEmailAlert = async () => {
+    setTestingEmail(true);
+    try {
+      const res = await api.intruderCaptureTestEmail();
+      if (res.emailSent) {
+        toast.success("Test photo captured and emailed via SMTP.");
+      } else {
+        toast.error(`Photo captured, but email failed${res.emailError ? `: ${res.emailError}` : "."}`);
+      }
+      await loadMeta();
+      const url = await api.intruderCaptureData(res.capture.id);
+      setPreviews((prev) => ({ ...prev, [res.capture.id]: url }));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   const removeOne = async (id: string) => {
     try {
       await api.intruderCaptureDelete(id);
@@ -1159,15 +1201,21 @@ function IntruderCapturePanel({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[13px] font-medium text-foreground">Intruder webcam capture</div>
-              {hasCamera !== null ? (
-                <Badge variant={hasCamera ? "success" : "warning"}>
-                  {hasCamera ? "Camera detected" : "No camera found"}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {hasCamera !== null ? (
+                  <Badge variant={hasCamera ? "success" : "warning"}>
+                    {hasCamera ? "Camera detected" : "No camera found"}
+                  </Badge>
+                ) : null}
+                <Badge variant={smtpConfigured ? "success" : "neutral"}>
+                  {smtpConfigured ? "SMTP photo email ready" : "SMTP not configured"}
                 </Badge>
-              ) : null}
+              </div>
             </div>
             <div className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-              Captures an encrypted local photo when failed unlock attempts reach your threshold. Captures are encrypted
-              with your local vault and never uploaded.
+              When failed unlock attempts reach your threshold (default: 5), NEXLOCK briefly raises screen brightness
+              and flashes pure white for a fast snapshot, stores it encrypted locally, and emails it via your
+              configured SMTP server.
             </div>
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
               <span className="text-[12.5px] text-foreground">Enable intruder capture</span>
@@ -1204,6 +1252,16 @@ function IntruderCapturePanel({
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="sm" loading={testing} onClick={runTest}>
                 <Camera className="h-3.5 w-3.5" /> Test camera
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={testingEmail}
+                disabled={!smtpConfigured}
+                title={smtpConfigured ? "Capture a flash photo and email it via SMTP" : "Configure SMTP first"}
+                onClick={runTestEmailAlert}
+              >
+                <Send className="h-3.5 w-3.5" /> Test email alert
               </Button>
               <Button variant="secondary" size="sm" onClick={() => void openViewer()}>
                 <Eye className="h-3.5 w-3.5" /> View captures ({captures.length})

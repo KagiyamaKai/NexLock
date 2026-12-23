@@ -16,15 +16,46 @@ use std::process::Command;
 
 fn real_windres() -> PathBuf {
     if let Some(p) = std::env::var_os("NEXLOCK_REAL_WINDRES") {
-        return PathBuf::from(p);
+        let pb = PathBuf::from(p);
+        if pb.is_file() {
+            return pb;
+        }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let p = PathBuf::from(local).join("Programs").join("mingw64").join("bin").join("windres.exe");
-        if p.exists() {
+        let p = PathBuf::from(local)
+            .join("Programs")
+            .join("mingw64")
+            .join("bin")
+            .join("windres.exe");
+        if p.is_file() {
             return p;
         }
     }
-    PathBuf::from("windres.exe")
+    let self_exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| fs::canonicalize(p).ok());
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("windres.exe");
+            if !candidate.is_file() {
+                continue;
+            }
+            let cand_canon = fs::canonicalize(&candidate).ok();
+            let is_self = match (&self_exe, &cand_canon) {
+                (Some(a), Some(b)) => a
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&b.to_string_lossy()),
+                _ => false,
+            };
+            if !is_self {
+                return candidate;
+            }
+        }
+    }
+    eprintln!(
+        "windres shim: could not locate the real windres.exe. Set NEXLOCK_REAL_WINDRES to its full path."
+    );
+    std::process::exit(1);
 }
 
 fn main() {

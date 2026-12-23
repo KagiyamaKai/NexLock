@@ -1,7 +1,10 @@
 import * as React from "react";
 import {
   AppWindow,
+  Check,
+  Coffee,
   Fingerprint,
+  Github,
   History,
   Lock,
   ScanFace,
@@ -39,16 +42,24 @@ export function Dashboard({
   navigate,
 }: {
   bootstrap: BootstrapState;
-  navigate: (page: PageKey) => void;
+  navigate: (page: PageKey, section?: string) => void;
 }) {
   const [summary, setSummary] = React.useState<DashboardSummary | null>(null);
+  const [guardRunning, setGuardRunning] = React.useState(false);
+  const [intruderEnabled, setIntruderEnabled] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [confirmLock, setConfirmLock] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
-      const s = await api.dashboard();
+      const [s, ag, st] = await Promise.all([
+        api.dashboard(),
+        api.agentStatus().catch(() => null),
+        api.getSettings().catch(() => null),
+      ]);
       setSummary(s);
+      if (ag) setGuardRunning(ag.guardServiceRunning);
+      if (st) setIntruderEnabled(st.intruderCaptureEnabled);
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -128,8 +139,133 @@ export function Dashboard({
       <PageHeader
         title="Dashboard"
         description={`Signed in as ${summary?.email ?? bootstrap.email ?? ""} - profile: ${summary?.activeProfileName ?? "Default"}`}
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void api.openGithubUrl().catch((e) => toast.error(errorMessage(e)))}
+              title="View NEXLOCK on GitHub"
+            >
+              <Github className="h-3.5 w-3.5" /> GitHub
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="border-accent/35 text-accent hover:bg-accent-soft"
+              onClick={() => void api.openSupportUrl().catch((e) => toast.error(errorMessage(e)))}
+              title="Support NEXLOCK development on Ko-fi"
+            >
+              <Coffee className="h-3.5 w-3.5" /> Support on Ko-fi
+            </Button>
+          </>
+        }
       />
       {error ? <Alert className="mb-4">{error}</Alert> : null}
+
+      {summary ? (() => {
+        const checks: {
+          key: string;
+          label: string;
+          done: boolean;
+          action?: () => void;
+          actionLabel?: string;
+        }[] = [
+          { key: "password", label: "Master password", done: true },
+          {
+            key: "smtp",
+            label: "SMTP configured",
+            done: summary.emailConfigured,
+            action: () => navigate("settings", "sec-email"),
+            actionLabel: "Set up",
+          },
+          {
+            key: "verified",
+            label: "Email verified",
+            done: summary.emailVerified,
+            action: () => navigate("authentication"),
+            actionLabel: "Verify",
+          },
+          {
+            key: "mfa",
+            label: "Google MFA",
+            done: summary.mfaEnabled,
+            action: () => navigate("mfa"),
+            actionLabel: "Enable",
+          },
+          {
+            key: "guard",
+            label: "Guard Service",
+            done: guardRunning,
+            action: () => navigate("protection"),
+            actionLabel: "Fix",
+          },
+          {
+            key: "intruder",
+            label: "Intruder photo alert",
+            done: intruderEnabled,
+            action: () => navigate("settings", "sec-security"),
+            actionLabel: "Enable",
+          },
+        ];
+        const doneCount = checks.filter((c) => c.done).length;
+        const score = Math.round((doneCount / checks.length) * 100);
+        if (score >= 100) return null;
+        return (
+          <Card className="mb-5 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13.5px] font-semibold text-foreground">Security checklist</span>
+                  <Badge variant={score >= 80 ? "success" : score >= 50 ? "warning" : "danger"}>{score}%</Badge>
+                </div>
+                <p className="mt-0.5 text-[12px] text-muted-foreground">
+                  {doneCount} of {checks.length} protections active. Set up SMTP and MFA first for recovery and
+                  intruder photo alerts.
+                </p>
+              </div>
+              <div className="h-2 w-full sm:w-44 overflow-hidden rounded-full bg-surface-muted border border-border">
+                <div
+                  className={cn(
+                    "h-full transition-all duration-300",
+                    score >= 80 ? "bg-success" : score >= 50 ? "bg-warning" : "bg-danger",
+                  )}
+                  style={{ width: `${score}%` }}
+                />
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {checks.map((item) => (
+                <div
+                  key={item.key}
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-[12.5px]",
+                    item.done ? "border-border bg-surface-muted/60 text-muted-foreground" : "border-border bg-surface",
+                  )}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    {item.done ? (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-success" />
+                    ) : (
+                      <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-warning" />
+                    )}
+                    <span className={cn("truncate", !item.done && "font-medium text-foreground")}>{item.label}</span>
+                  </span>
+                  {!item.done && item.action ? (
+                    <button
+                      type="button"
+                      onClick={item.action}
+                      className="shrink-0 text-[12px] font-medium text-accent hover:underline"
+                    >
+                      {item.actionLabel}
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </Card>
+        );
+      })() : null}
 
       {summary ? (
         <>

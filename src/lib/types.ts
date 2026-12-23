@@ -32,6 +32,7 @@ export interface BootstrapState {
   recoveryFlowAvailable: boolean;
   mfaRequiredForUnlock: boolean;
   smtpConfigured: boolean;
+  smtpSkipped: boolean;
   cloudEnabled: boolean;
   cloudSignedIn: boolean;
 }

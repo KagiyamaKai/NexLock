@@ -299,19 +299,26 @@ export function Switch({
 export function SettingRow({
   title,
   description,
+  badge,
   children,
 }: {
   title: string;
   description?: string;
+  badge?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-6 py-3 border-b border-border last:border-b-0">
-      <div className="min-w-0">
-        <div className="text-[13.5px] font-medium text-foreground">{title}</div>
-        {description ? <div className="text-[12.5px] text-muted-foreground mt-0.5">{description}</div> : null}
+    <div className="flex flex-col gap-2.5 border-b border-border py-3.5 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[13.5px] font-medium text-foreground">{title}</span>
+          {badge}
+        </div>
+        {description ? (
+          <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">{description}</div>
+        ) : null}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">{children}</div>
     </div>
   );
 }
@@ -779,6 +786,10 @@ export function ReauthDialog({
   const [totp, setTotp] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const credRef = React.useRef<HTMLInputElement>(null);
+  const focusCred = () => {
+    requestAnimationFrame(() => credRef.current?.focus());
+  };
 
   React.useEffect(() => {
     if (open) {
@@ -816,6 +827,7 @@ export function ReauthDialog({
       onOpenChange(false);
     } catch (e) {
       setError(errorMessage(e));
+      focusCred();
     } finally {
       setBusy(false);
     }
@@ -841,7 +853,7 @@ export function ReauthDialog({
       <div className="space-y-4">
         {error ? <Alert>{error}</Alert> : null}
         {available.length > 1 ? (
-          <Tabs value={method} onValueChange={setMethod}>
+          <Tabs value={method} onValueChange={(v) => { setMethod(v); focusCred(); }}>
             <TabsList className="w-full">
               {available.map((m) => (
                 <TabsTrigger key={m} value={m} className="flex-1 justify-center">
@@ -860,19 +872,23 @@ export function ReauthDialog({
           <Field label={method === "pin" ? "PIN" : "Master password"}>
             {method === "pin" ? (
               <Input
+                ref={credRef}
                 type="password"
                 inputMode="numeric"
                 autoFocus
+                readOnly={busy}
                 value={credential}
                 onChange={(e) => setCredential(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                onKeyDown={(e) => e.key === "Enter" && submit()}
+                onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
               />
             ) : (
               <PasswordInput
+                ref={credRef}
                 autoFocus
+                readOnly={busy}
                 value={credential}
                 onChange={(e) => setCredential(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && submit()}
+                onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
               />
             )}
           </Field>

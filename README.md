@@ -11,6 +11,8 @@ and optional **Neon PostgreSQL** cloud sync through a separate Rust backend.
 The interface follows a minimalist Windows 11 design (light/dark/system theme,
 no emojis, Lucide icons only).
 
+> **Latest release:** [NEXLOCK v0.1.0 for Windows x64](https://github.com/KagiyamaKai/NexLock/releases/tag/v0.1.0)
+
 > NEXLOCK is a user-mode application lock. It is an honest convenience and
 > deterrence layer for a shared Windows PC, **not** a security boundary against
 > administrators, malware, Safe Mode, or boot media. See
@@ -57,14 +59,23 @@ no emojis, Lucide icons only).
 - **Email verification** and **secure password recovery** by email code or
   deep link: email code -> current TOTP or a recovery code -> new password ->
   all sessions revoked. Using a recovery code never disables MFA.
+- **Verify email** directly from **Authentication > Registered email** (with
+  a post-verification prompt to enable Google Authenticator MFA) or during
+  onboarding.
 - **Change registered email** with re-authentication, TOTP, and verification
   of the new address.
 - Per-action re-authentication matrix for sensitive operations (disabling
   MFA, replacing the authenticator, regenerating recovery codes, removing the
-  PIN, changing protection rules, pausing protection, ...).
+  PIN, changing protection rules, pausing protection, ...). Only enabled
+  methods are offered in re-authentication dialogs, and initial MFA setup
+  requires your master password.
+- Mandatory verification gates for **tray Quit** (`quit-auth`, even while the
+  dashboard is unlocked) and **uninstalling** (`--uninstall-auth`): primary
+  credential plus Google Authenticator (or recovery code) when MFA is enabled.
 - Lockout with real-time countdown and remaining attempts; reset an active
   lockout offline using Google Authenticator, a single-use recovery code, or
-  Windows Hello; session timeout, session list and revoke.
+  Windows Hello; session timeout, session list and revoke; password/PIN inputs
+  retain focus after wrong attempts.
 - Email verification/recovery deep links (`nexlock://...`) with manual code
   entry as fallback.
 
@@ -98,11 +109,24 @@ no emojis, Lucide icons only).
 - Closing the main window with **Minimize to tray** enabled destroys the
   WebView2 instance (releasing ~350 MB RAM) and recreates it on demand from
   the tray icon.
-- Optional **start agent with Windows** (HKCU Run) and optional **elevated
+- Optional **start agent with Windows** (HKCU Run), optional **elevated
   agent task** (Task Scheduler, requires administrator approval) to cover
-  elevated applications.
-- Dashboard, security events, activity log with search/filters/pagination and
-  CSV/JSON export, in-app notifications, and email delivery log.
+  elevated applications, optional **Windows Guard Service** (`NEXLOCKGuard`,
+  `nexlock-service.exe`, Session 0 `LocalSystem` auto-recovery with **Verify &
+  start** diagnostics), mutual 200 ms PID watchdog (`NEXLOCK.exe` <->
+  `nexlock-agent.exe`), and opt-in **Tamper Guard** for `Taskmgr.exe`.
+- **Intruder webcam capture** (opt-in) via Windows Media Foundation: on
+  reaching the failed-unlock threshold (default: 5), NEXLOCK briefly raises
+  internal display brightness and flashes a pure-white topmost overlay for a
+  fast snapshot, encrypts it in your local vault with configurable retention,
+  and emails the JPEG snapshot directly via your configured SMTP server (with
+  a **Test email alert** button in **Settings > Security**).
+- Dashboard with 0–100% **Security checklist**, summary tiles, recent
+  security events, **Lock All Applications**, and **GitHub** / **Support on
+  Ko-fi** links in the topbar. Subtle sidebar warning dots highlight
+  unconfigured SMTP or MFA.
+- Activity log with search/filters/pagination and CSV/JSON export, in-app
+  notifications, and email delivery log.
 
 ### Optional cloud sync
 
@@ -165,17 +189,24 @@ Breakdown while idle in the tray: `NEXLOCK.exe` uses ~35.1 MB Working Set (~7.4 
 
 ## Screens
 
-- **Onboarding** (4 steps): create account, verify email, secure account
-  (optional PIN / Google Authenticator + recovery codes / Windows Hello), done.
+- **Onboarding** (5 steps): optional email (SMTP) setup first (with provider
+  presets, self-test email, and **Skip for now** with reminders), create
+  account, verify email, **set up protection & security** (shown whether
+  verified or not: autostart, elevated task, Guard Service, admin mode,
+  intruder capture toggle, Google MFA, PIN, Windows Hello), done.
 - **Unlock**: password / PIN / Windows Hello, optional TOTP requirement.
-- **Dashboard**: protection status, summary tiles, recent security events,
-  lock all applications.
+- **Dashboard**: 0–100% security checklist, protection status, summary tiles,
+  recent security events, Lock All Applications, and GitHub / Ko-fi topbar
+  links.
 - **Applications**: list, search/filter, add `.exe`, scan installed apps,
   details and protection rules.
-- **Protection**: agent status and controls, profiles, Guest mode, timed and
+- **Protection**: agent status and controls, autostart, elevated task,
+  **Windows Guard Service** (`NEXLOCKGuard`) install / **Verify & start**
+  diagnostics / remove, administrator mode, profiles, Guest mode, timed and
   scheduled rules, honest explanation of how protection works.
 - **Authentication**: master password, PIN, Windows Hello, recovery codes
-  link, registered email and change-email flow, active sessions.
+  link, registered email with **Verify email** / **Set up SMTP** and
+  change-email flow, active sessions.
 - **Google MFA**: authenticator status, enrollment wizard (QR + manual key),
   recovery codes and history, replace/disable, MFA activity.
 - **Activity Logs**: filters (search, event type, severity, date range),
@@ -183,11 +214,14 @@ Breakdown while idle in the tray: `NEXLOCK.exe` uses ~35.1 MB Working Set (~7.4 
 - **Notifications**: in-app list with unread badge and mark-all-read,
   notification preferences, email delivery log.
 - **Settings**: General, Appearance (theme, accent color, sidebar, reduced
-  motion), Security, Email & SMTP, Cloud sync, Notifications link, About.
+  motion), Security (including intruder capture & **Test email alert**),
+  Email & SMTP (with provider presets), Cloud sync, Notifications link, About.
 - **Recovery** ("Forgot password?"): 5-step flow with email code, TOTP or
   recovery code, new password, done.
 - **Lock prompt** (420x380): app icon, method tabs, credential (+ TOTP when
   required), remaining attempts / lockout countdown.
+- **Quit auth** & **Uninstall auth**: dedicated topmost verification windows
+  protecting tray exit and app uninstallation.
 
 ---
 
@@ -202,13 +236,17 @@ NEXLOCK/
 │   ├── tests/               security_flows, offline_sync (mock cloud), cloud_live
 │   └── examples/            nexlock_setup (local maintenance/SMTP seeding helper)
 ├── agent/                   nexlock-agent.exe - background protection agent
-├── src-tauri/               NEXLOCK.exe - Tauri 2 shell (~95 commands, tray,
-│                            single instance, deep links, lock-prompt window)
+├── service/                 nexlock-service.exe - NEXLOCKGuard Windows Service
+├── src-tauri/               NEXLOCK.exe - Tauri 2 shell (commands, tray,
+│                            single instance, deep links, lock/quit/uninstall
+│                            auth windows)
 ├── src/                     React + TypeScript + Vite + Tailwind v4 frontend
 │   ├── components/          UI kit, Sidebar, AppIcon, RecoveryCodes,
 │   │                        MfaEnrollDialog, CloudSyncCard
-│   ├── lib/                 typed Tauri API wrappers, DTOs, utils, theme, useReauth
-│   └── screens/             13 screens (Onboarding, Unlock, Dashboard, ..., LockPrompt)
+│   ├── lib/                 typed Tauri API wrappers, DTOs, utils, theme,
+│   │                        smtpPresets, useReauth
+│   └── screens/             14 screens (Onboarding, Unlock, Dashboard, ...,
+│                            LockPrompt, QuitAuth, UninstallAuth)
 ├── cloud/                   Separate crate: optional axum + sqlx cloud backend
 │   ├── migrations/          Neon PostgreSQL schema (8 tables)
 │   ├── src/                 auth, sync, tokens, error, main
@@ -247,30 +285,25 @@ npm install
 # 2. Type-check and build the React UI into dist/
 npm run build
 
-# 3. Build the Rust workspace (agent + standalone Tauri shell with embedded UI)
-cargo build --release -p nexlock -p nexlock-agent --features nexlock/custom-protocol
-#    (Omitting `--features nexlock/custom-protocol` makes NEXLOCK.exe look for
-#     the Vite dev server at http://localhost:1420 and show "can't reach this page".)
-#    or, for a debug build with embedded UI:
-# cargo build -p nexlock -p nexlock-agent --features nexlock/custom-protocol
+# 3. Build the background agent and watchdog service in release mode
+cargo build --release -p nexlock-agent -p nexlock-service
+
+# 4. Build the Tauri app & NSIS installer (bundles NEXLOCK.exe, nexlock-agent.exe,
+#    and nexlock-service.exe, and runs `npm run build` automatically)
+npx tauri build
+# Output: target\release\bundle\nsis\NEXLOCK_0.1.0_x64-setup.exe (~3.3 MB)
 ```
 
 Build outputs:
 
-- `target\release\NEXLOCK.exe` (or `target\debug\NEXLOCK.exe`)
-- `target\release\nexlock-agent.exe` (or `target\debug\nexlock-agent.exe`)
+- `target\release\NEXLOCK.exe`
+- `target\release\nexlock-agent.exe`
+- `target\release\nexlock-service.exe`
+- `target\release\bundle\nsis\NEXLOCK_0.1.0_x64-setup.exe`
 
-Keep both executables in the **same directory**; the shell launches
-`nexlock-agent.exe` from its own folder (override with `NEXLOCK_AGENT_EXE`).
-
-You can also use the Tauri CLI to build the Windows NSIS installer (bundles
-`NEXLOCK.exe` + `nexlock-agent.exe` together and enables silent `--minimized`
-auto-run on Windows sign-in):
-
-```powershell
-npm run tauri -- build --bundles nsis
-# Output: target\release\bundle\nsis\NEXLOCK_0.1.0_x64-setup.exe (~3 MB)
-```
+Keep `NEXLOCK.exe`, `nexlock-agent.exe`, and `nexlock-service.exe` in the
+**same directory**; the shell launches the sidecars from its own folder
+(override the agent path with `NEXLOCK_AGENT_EXE`).
 
 ### Run the app
 
@@ -294,13 +327,16 @@ MinGW fails when the project path contains spaces. The reproducible fix in
 this repo is a tiny shim:
 
 ```powershell
-# tools/windres_shim.rs is compiled to tools/bin/windres.exe (gitignored).
-# Prepend tools\bin before mingw64\bin for every build:
-$env:Path = "$PWD\tools\bin;$env:LOCALAPPDATA\Programs\mingw64\bin;$env:Path"
+# Compile tools/windres_shim.rs to tools/bin/windres.exe (gitignored):
+rustc tools/windres_shim.rs -O -o tools/bin/windres.exe
+# Prepend tools\bin to PATH and point NEXLOCK_REAL_WINDRES to your real MinGW windres.exe:
+$env:PATH = "$PWD\tools\bin;$env:PATH"
+$env:NEXLOCK_REAL_WINDRES = (Get-Command windres.exe -All | Where-Object { $_.Source -notlike "*tools\bin*" } | Select-Object -First 1 -ExpandProperty Source)
 ```
 
-If you use the MSVC toolchain or build from a path without spaces, you do not
-need the shim.
+The shim also skips itself when searching `PATH` so it will never recurse on
+WinGet MinGW installs. If you use the MSVC toolchain or build from a path
+without spaces, you do not need the shim.
 
 ---
 
@@ -377,6 +413,9 @@ values reach the React bundle. Never commit a real `.env`.
 Email is optional. Verification codes, password recovery, and alert emails
 need a working SMTP server. You can configure it:
 
+- during **Onboarding** (Step 1: Email & SMTP — includes one-click presets for
+  Gmail, Outlook/Hotmail, Yahoo, and Brevo, self-test email, and **Skip for
+  now** with dashboard/unlock reminders),
 - in the app under **Settings > Email & SMTP** (write-only password; stored
   encrypted with AES-256-GCM using a key protected by Windows DPAPI), or
 - with environment variables (used as a fallback, e.g. for development):
@@ -482,9 +521,13 @@ results and pending verification items.
   elevated process are recorded as suspicious activity (throttled).
 - **Store/UWP apps** without a normal `.exe` path are not covered.
 - **Relaunched apps** lose their original command-line arguments.
-- **Intruder webcam capture is not implemented** in this build. NEXLOCK does
-  not access the camera; related settings are shown disabled with an honest
-  note.
+- **Intruder webcam capture** is opt-in (off by default) and requires a
+  Windows camera. Captured snapshots are stored encrypted in your local data
+  folder and are only sent externally if you configure your own SMTP server
+  (sent directly to your registered address on failed unlock alerts).
+  Hardware display brightness boosting uses `\\.\LCD` on internal laptop
+  panels and gracefully falls back to the white-screen flash overlay on
+  external desktop monitors.
 - **TOTP** verification is completely offline. Keep your phone's clock
   accurate.
 - **Email** delivery depends on your SMTP provider. Local unlocking and
@@ -523,9 +566,8 @@ results and pending verification items.
 
 ## Support
 
-If you find NEXLOCK useful, you can support development on Ko-fi:
-
-[Support me on Ko-fi](https://ko-fi.com/kagiyama)
+- **Source & releases:** [github.com/KagiyamaKai/NexLock](https://github.com/KagiyamaKai/NexLock)
+- **Support development:** [Support me on Ko-fi](https://ko-fi.com/kagiyama)
 
 ---
 

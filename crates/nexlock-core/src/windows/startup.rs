@@ -279,6 +279,32 @@ pub fn guard_service_status() -> (bool, bool) {
     }
 }
 
+/// Returns human-readable `sc query` / error detail for diagnosing why the
+/// `NEXLOCKGuard` Windows Service is stopped or unavailable.
+pub fn guard_service_status_detail() -> (bool, bool, String) {
+    match run_sc(&["query", GUARD_SERVICE_NAME]) {
+        Ok(out) => {
+            let upper = out.to_ascii_uppercase();
+            let running = upper.contains("RUNNING");
+            let state_line = out
+                .lines()
+                .find(|l| l.to_ascii_uppercase().contains("STATE"))
+                .map(|l| l.trim().to_string())
+                .unwrap_or_else(|| if running { "RUNNING".into() } else { "STOPPED".into() });
+            let exit_line = out
+                .lines()
+                .find(|l| l.to_ascii_uppercase().contains("WIN32_EXIT_CODE"))
+                .map(|l| l.trim().to_string());
+            let detail = match exit_line {
+                Some(ex) if !running => format!("{state_line} ({ex})"),
+                _ => state_line,
+            };
+            (true, running, detail)
+        }
+        Err(err) => (false, false, err),
+    }
+}
+
 /// Install (or update) and start the `NEXLOCKGuard` Windows Service. Requires
 /// administrator privileges (called directly if elevated, or via UAC).
 pub fn install_guard_service(service_exe: &Path) -> AppResult<String> {
@@ -294,13 +320,14 @@ pub fn install_guard_service(service_exe: &Path) -> AppResult<String> {
         ));
     }
 
-    let bin_arg = format!("binPath= \"{}\"", service_exe.to_string_lossy());
+    let bin_path = service_exe.to_string_lossy().to_string();
     let (already_installed, _) = guard_service_status();
     if already_installed {
         run_sc(&[
             "config",
             GUARD_SERVICE_NAME,
-            &bin_arg,
+            "binPath=",
+            &bin_path,
             "start=",
             "auto",
             "DisplayName=",
@@ -311,7 +338,8 @@ pub fn install_guard_service(service_exe: &Path) -> AppResult<String> {
         run_sc(&[
             "create",
             GUARD_SERVICE_NAME,
-            &bin_arg,
+            "binPath=",
+            &bin_path,
             "start=",
             "auto",
             "DisplayName=",
@@ -345,6 +373,21 @@ pub fn start_guard_service() -> AppResult<()> {
     let (installed, running) = guard_service_status();
     if !installed || running {
         return Ok(());
+    }
+    // Repair malformed ImagePath written by older builds (leading space before
+    // quoted path causes SCM Error 87: "The parameter is incorrect.").
+    if let Ok(qc) = run_sc(&["qc", GUARD_SERVICE_NAME]) {
+        if let Some(line) = qc.lines().find(|l| l.to_ascii_uppercase().contains("BINARY_PATH_NAME")) {
+            if let Some((_, raw_path)) = line.split_once(':') {
+                let raw_no_first_space = raw_path.strip_prefix(' ').unwrap_or(raw_path);
+                let cleaned = raw_no_first_space.trim().trim_matches('"');
+                if (raw_no_first_space.starts_with(' ') || raw_no_first_space.starts_with('\t'))
+                    && !cleaned.is_empty()
+                {
+                    let _ = run_sc(&["config", GUARD_SERVICE_NAME, "binPath=", cleaned]);
+                }
+            }
+        }
     }
     run_sc(&["start", GUARD_SERVICE_NAME])
         .map(|_| ())

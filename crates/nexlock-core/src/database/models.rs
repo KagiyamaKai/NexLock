@@ -1,4 +1,4 @@
-﻿use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 
 pub const APP_CATEGORIES: &[&str] = &[
     "Browsers",
@@ -382,6 +382,7 @@ pub struct BootstrapState {
     pub recovery_flow_available: bool,
     pub mfa_required_for_unlock: bool,
     pub smtp_configured: bool,
+    pub smtp_skipped: bool,
     pub cloud_enabled: bool,
     pub cloud_signed_in: bool,
 }

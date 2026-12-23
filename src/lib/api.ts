@@ -78,6 +78,19 @@ export const api = {
       emailCode: emailCode ?? null,
     }),
   uninstallCancel: () => call<void>("uninstall_cancel"),
+  quitVerify: (
+    method: string,
+    credential: string,
+    totp?: string | null,
+    recoveryCode?: string | null,
+  ) =>
+    call<void>("quit_verify", {
+      method,
+      credential,
+      totp: totp ?? null,
+      recoveryCode: recoveryCode ?? null,
+    }),
+  quitCancel: () => call<void>("quit_cancel"),
   login: (method: string, credential: string, totp?: string | null) =>
     call<LoginResult>("login", { method, credential, totp: totp ?? null }),
   logout: () => call<void>("logout"),
@@ -149,6 +162,11 @@ export const api = {
   saveSmtpSettings: (input: SmtpSettingsInput) =>
     call<SmtpSettingsPublic>("save_smtp_settings", { input }),
   testSmtp: () => call<EmailSendOutcome>("test_smtp"),
+  getSmtpOnboarding: () => call<SmtpSettingsPublic>("get_smtp_onboarding"),
+  saveSmtpOnboarding: (input: SmtpSettingsInput) =>
+    call<SmtpSettingsPublic>("save_smtp_onboarding", { input }),
+  testSmtpOnboarding: () => call<EmailSendOutcome>("test_smtp_onboarding"),
+  skipSmtpSetup: () => call<void>("skip_smtp_setup"),
   getNotificationPrefs: () => call<NotificationPrefs>("get_notification_prefs"),
   saveNotificationPrefs: (prefs: NotificationPrefs) =>
     call<NotificationPrefs>("save_notification_prefs", { prefs }),
@@ -216,6 +234,9 @@ export const api = {
   agentRemoveElevated: () => call<void>("agent_remove_elevated"),
   guardServiceInstall: () => call<string>("guard_service_install"),
   guardServiceRemove: () => call<void>("guard_service_remove"),
+  guardServiceStart: () => call<void>("guard_service_start"),
+  guardServiceDiagnose: () =>
+    call<{ installed: boolean; running: boolean; detail: string }>("guard_service_diagnose"),
   appElevated: () => call<boolean>("app_elevated"),
   relaunchAsAdmin: () => call<void>("relaunch_as_admin"),
 
@@ -238,7 +259,15 @@ export const api = {
   intruderCaptureDelete: (id: string) => call<void>("intruder_capture_delete", { id }),
   intruderCapturesClear: () => call<number>("intruder_captures_clear"),
   intruderCaptureTest: () => call<IntruderCapture>("intruder_capture_test"),
+  intruderCaptureTestEmail: () =>
+    call<{ capture: IntruderCapture; emailSent: boolean; emailError: string | null }>(
+      "intruder_capture_test_email",
+    ),
+  getIntruderCaptureOnboarding: () => call<boolean>("get_intruder_capture_onboarding"),
+  setIntruderCaptureOnboarding: (enabled: boolean) =>
+    call<boolean>("set_intruder_capture_onboarding", { enabled }),
   openSupportUrl: () => call<void>("open_support_url"),
+  openGithubUrl: () => call<void>("open_github_url"),
   appIconData: (appId: number) => call<string | null>("app_icon_data", { appId }),
   iconDataByPath: (iconPath: string) => call<string | null>("icon_data_by_path", { iconPath }),
 };

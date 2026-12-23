@@ -35,7 +35,7 @@ pub fn event_category(event_type: &str) -> Option<NotifyCategory> {
         "login_failed" | "auth_locked_out" | "password_changed" | "pin_set" | "pin_changed" | "pin_removed"
         | "pin_failed" | "hello_failed" | "mfa_enrolled" | "mfa_failed" | "mfa_disabled" | "mfa_replaced"
         | "session_revoked" | "email_changed" => Some(NotifyCategory::Auth),
-        "suspicious_activity" | "path_verification_failed" => Some(NotifyCategory::Suspicious),
+        "suspicious_activity" | "path_verification_failed" | "intruder_captured" | "intruder_email_sent" => Some(NotifyCategory::Suspicious),
         "password_reset_completed" | "recovery_code_used" | "recovery_codes_regenerated" | "recovery_email_verified"
         | "recovery_totp_verified" | "recovery_totp_failed" => Some(NotifyCategory::Recovery),
         "app_launch_blocked" | "app_access_denied" | "protection_paused" | "protection_resumed" | "lock_all"
@@ -85,6 +85,11 @@ pub fn event_title(event_type: &str) -> &'static str {
         "lock_all" => "All applications locked",
         "settings_changed" => "Settings changed",
         "smtp_changed" => "Email settings changed",
+        "intruder_captured" => "Intruder photo captured",
+        "intruder_email_sent" => "Intruder photo emailed",
+        "intruder_email_failed" => "Intruder photo email failed",
+        "quit_authorized" => "Quit authorized",
+        "quit_denied" => "Quit denied",
         "suspicious_activity" => "Suspicious activity",
         "path_verification_failed" => "Path verification failed",
         "session_revoked" => "Session revoked",

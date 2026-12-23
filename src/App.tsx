@@ -13,20 +13,36 @@ import type {
   RecoveryFlowState,
 } from "@/lib/types";
 import { Sidebar, LogoMark, type PageKey } from "@/components/Sidebar";
-import { Button, Spinner, TooltipProvider } from "@/components/ui";
+import { Button, PageSpinner, Spinner, TooltipProvider } from "@/components/ui";
 import { UnlockScreen } from "@/screens/Unlock";
 import { Onboarding } from "@/screens/Onboarding";
 import { RecoveryScreen } from "@/screens/Recovery";
 import { LockPrompt } from "@/screens/LockPrompt";
 import { UninstallAuth } from "@/screens/UninstallAuth";
+import { QuitAuth } from "@/screens/QuitAuth";
 import { Dashboard } from "@/screens/Dashboard";
-import { Applications } from "@/screens/Applications";
-import { Protection } from "@/screens/Protection";
-import { Authentication } from "@/screens/Authentication";
-import { GoogleMfa } from "@/screens/GoogleMfa";
-import { ActivityLogs } from "@/screens/ActivityLogs";
-import { Notifications } from "@/screens/Notifications";
-import { Settings } from "@/screens/Settings";
+
+const Applications = React.lazy(() =>
+  import("@/screens/Applications").then((m) => ({ default: m.Applications })),
+);
+const Protection = React.lazy(() =>
+  import("@/screens/Protection").then((m) => ({ default: m.Protection })),
+);
+const Authentication = React.lazy(() =>
+  import("@/screens/Authentication").then((m) => ({ default: m.Authentication })),
+);
+const GoogleMfa = React.lazy(() =>
+  import("@/screens/GoogleMfa").then((m) => ({ default: m.GoogleMfa })),
+);
+const ActivityLogs = React.lazy(() =>
+  import("@/screens/ActivityLogs").then((m) => ({ default: m.ActivityLogs })),
+);
+const Notifications = React.lazy(() =>
+  import("@/screens/Notifications").then((m) => ({ default: m.Notifications })),
+);
+const Settings = React.lazy(() =>
+  import("@/screens/Settings").then((m) => ({ default: m.Settings })),
+);
 
 const VALID_PAGES: PageKey[] = [
   "dashboard",
@@ -57,6 +73,14 @@ function isUninstallAuthWindow(): boolean {
   }
 }
 
+function isQuitAuthWindow(): boolean {
+  try {
+    return getCurrentWindow().label === "quit-auth";
+  } catch {
+    return false;
+  }
+}
+
 function isSessionEnded(message: string): boolean {
   return /unlock nexlock/i.test(message) || /session has ended/i.test(message);
 }
@@ -77,6 +101,7 @@ function MainApp() {
   const [view, setView] = React.useState<View>("loading");
   const [unlocked, setUnlocked] = React.useState(false);
   const [page, setPage] = React.useState<PageKey>("dashboard");
+  const [settingsSection, setSettingsSection] = React.useState<string | null>(null);
   const [collapsed, setCollapsed] = React.useState(false);
   const [unread, setUnread] = React.useState(0);
   const [agentRunning, setAgentRunning] = React.useState(false);
@@ -176,7 +201,9 @@ function MainApp() {
         // fall back to dashboard
       }
       setPage(initial);
-      if (!result.emailVerified) {
+      if (!result.emailConfigured) {
+        toast.message("SMTP email delivery is not configured yet. Set it up in Settings > Email & SMTP for verification, recovery, and intruder photo alerts.");
+      } else if (!result.emailVerified) {
         toast.message("Your email address is not verified yet. Verify it to enable account recovery.");
       } else {
         toast.success(`Unlocked. Welcome back, ${result.email}.`);
@@ -301,8 +328,9 @@ function MainApp() {
     };
   }, [unlocked, view, lockToUnlock]);
 
-  const navigate = React.useCallback((target: PageKey) => {
+  const navigate = React.useCallback((target: PageKey, section?: string) => {
     setPage(target);
+    setSettingsSection(section ?? null);
   }, []);
 
   const toggleCollapse = React.useCallback(() => {
@@ -413,31 +441,36 @@ function MainApp() {
           protectionPaused={agentPaused}
           agentRunning={agentRunning || bootstrap.agentRunning}
           cloud={cloud ? { enabled: cloud.enabled, signedIn: cloud.signedIn, online: cloud.online } : null}
+          smtpConfigured={bootstrap.smtpConfigured}
+          mfaEnabled={bootstrap.mfaEnabled}
         />
         <main className="relative min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1100px] px-6 py-6">
-            {page === "dashboard" ? (
-              <Dashboard bootstrap={bootstrap} navigate={navigate} />
-            ) : page === "applications" ? (
-              <Applications bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} />
-            ) : page === "protection" ? (
-              <Protection bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} />
-            ) : page === "authentication" ? (
-              <Authentication bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} navigate={navigate} />
-            ) : page === "mfa" ? (
-              <GoogleMfa bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} />
-            ) : page === "logs" ? (
-              <ActivityLogs />
-            ) : page === "notifications" ? (
-              <Notifications onUnreadChange={setUnread} />
-            ) : page === "settings" ? (
-              <Settings
-                bootstrap={bootstrap}
-                refreshBootstrap={refreshBootstrap}
-                onSettingsApplied={onSettingsApplied}
-                onOpenPage={navigate}
-              />
-            ) : null}
+            <React.Suspense fallback={<PageSpinner />}>
+              {page === "dashboard" ? (
+                <Dashboard bootstrap={bootstrap} navigate={navigate} />
+              ) : page === "applications" ? (
+                <Applications bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} />
+              ) : page === "protection" ? (
+                <Protection bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} />
+              ) : page === "authentication" ? (
+                <Authentication bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} navigate={navigate} />
+              ) : page === "mfa" ? (
+                <GoogleMfa bootstrap={bootstrap} refreshBootstrap={refreshBootstrap} />
+              ) : page === "logs" ? (
+                <ActivityLogs />
+              ) : page === "notifications" ? (
+                <Notifications onUnreadChange={setUnread} />
+              ) : page === "settings" ? (
+                <Settings
+                  bootstrap={bootstrap}
+                  refreshBootstrap={refreshBootstrap}
+                  onSettingsApplied={onSettingsApplied}
+                  onOpenPage={navigate}
+                  initialSection={settingsSection}
+                />
+              ) : null}
+            </React.Suspense>
           </div>
         </main>
       </div>
@@ -476,5 +509,6 @@ function MainApp() {
 export default function App() {
   if (isLockPromptWindow()) return <LockPrompt />;
   if (isUninstallAuthWindow()) return <UninstallAuth />;
+  if (isQuitAuthWindow()) return <QuitAuth />;
   return <MainApp />;
 }

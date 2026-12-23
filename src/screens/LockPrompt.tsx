@@ -25,6 +25,10 @@ export function LockPrompt() {
   const [resetError, setResetError] = React.useState<string | null>(null);
   const hadPrompt = React.useRef(false);
   const previewSettings = React.useRef<PublicSettings | null>(null);
+  const credRef = React.useRef<HTMLInputElement>(null);
+  const focusCred = () => {
+    requestAnimationFrame(() => credRef.current?.focus());
+  };
 
   // Apply the persisted theme while the prompt window is shown.
   React.useEffect(() => {
@@ -176,8 +180,10 @@ export function LockPrompt() {
           : result.message,
       );
       setCredential("");
+      if (!result.lockedOutSeconds) focusCred();
     } catch (e) {
       setError(errorMessage(e));
+      focusCred();
     } finally {
       setBusy(false);
     }
@@ -196,6 +202,7 @@ export function LockPrompt() {
     setMethod(v);
     setError(null);
     if (v === "hello" && !mfaRequired && !locked) void submit("hello");
+    else focusCred();
   };
 
   const submitResetLockout = async () => {
@@ -312,23 +319,27 @@ export function LockPrompt() {
         ) : method === "pin" ? (
           <Field label="PIN">
             <Input
+              ref={credRef}
               type="password"
               inputMode="numeric"
               autoFocus
-              disabled={locked || busy}
+              disabled={locked}
+              readOnly={busy}
               value={credential}
               onChange={(e) => setCredential(e.target.value.replace(/\D/g, "").slice(0, 12))}
-              onKeyDown={(e) => e.key === "Enter" && submit()}
+              onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
             />
           </Field>
         ) : (
           <Field label="Master password">
             <PasswordInput
+              ref={credRef}
               autoFocus
-              disabled={locked || busy}
+              disabled={locked}
+              readOnly={busy}
               value={credential}
               onChange={(e) => setCredential(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && submit()}
+              onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
             />
           </Field>
         )}
@@ -338,11 +349,12 @@ export function LockPrompt() {
             <Input
               inputMode="numeric"
               placeholder="6-digit code"
-              disabled={locked || busy}
+              disabled={locked}
+              readOnly={busy}
               className="font-mono tracking-[0.3em] max-w-[170px]"
               value={totp}
               onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              onKeyDown={(e) => e.key === "Enter" && submit()}
+              onKeyDown={(e) => e.key === "Enter" && !busy && submit()}
             />
           </Field>
         ) : null}

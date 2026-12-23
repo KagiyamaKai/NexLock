@@ -20,6 +20,13 @@ export interface ReauthOptions {
 export function useReauth(opts: ReauthOptions) {
   const [request, setRequest] = React.useState<ReauthRequest | null>(null);
 
+  const requested = request?.methods ?? ["password", "pin", "hello"];
+  const allowed = requested.filter((m) => {
+    if (m === "pin") return opts.pinEnabled;
+    if (m === "hello") return opts.helloEnabled && opts.helloAvailable;
+    return true;
+  });
+
   const dialog = (
     <ReauthDialog
       open={request !== null}
@@ -29,8 +36,8 @@ export function useReauth(opts: ReauthOptions) {
       title={request?.title}
       description={request?.description}
       confirmLabel={request?.confirmLabel}
-      methods={request?.methods ?? ["password", "pin", "hello"]}
-      helloAvailable={opts.helloAvailable}
+      methods={allowed.length > 0 ? allowed : ["password"]}
+      helloAvailable={opts.helloEnabled && opts.helloAvailable}
       mfaEnabled={opts.mfaEnabled}
       onConfirm={async (reauth) => {
         if (!request) return;

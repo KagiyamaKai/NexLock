@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use lettre::message::Mailbox;
+use lettre::message::{Attachment, Mailbox, MultiPart};
+use lettre::message::header::ContentType;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 
@@ -133,6 +134,40 @@ pub fn smtp_configured(core: &Core) -> bool {
     load_smtp_config(core).is_some()
 }
 
+pub fn smtp_skipped(core: &Core) -> bool {
+    let conn = core.db.lock();
+    repo::get_bool(&conn, "smtp_skipped", false)
+}
+
+pub fn set_smtp_skipped(core: &Core, skipped: bool) -> AppResult<()> {
+    let conn = core.db.lock();
+    repo::set_bool(&conn, "smtp_skipped", skipped)?;
+    Ok(())
+}
+
+/// True only during onboarding before a verified account with SMTP exists.
+/// Prevents unauthenticated callers from overwriting SMTP on an active account.
+pub fn can_configure_smtp_onboarding(core: &Core) -> bool {
+    let conn = core.db.lock();
+    let user = repo::get_user(&conn).ok().flatten();
+    drop(conn);
+    match user {
+        None => true,
+        Some(u) => !u.email_verified && !smtp_configured(core),
+    }
+}
+
+/// True only when onboarding is allowed to view/save/test SMTP without a session.
+pub fn can_manage_smtp_onboarding(core: &Core) -> bool {
+    let conn = core.db.lock();
+    let user = repo::get_user(&conn).ok().flatten();
+    drop(conn);
+    match user {
+        None => true,
+        Some(u) => !u.email_verified,
+    }
+}
+
 pub fn public_smtp_settings(core: &Core) -> SmtpSettingsPublic {
     let conn = core.db.lock();
     let db_host = repo::get_string(&conn, "smtp_host", "");
@@ -216,6 +251,7 @@ pub fn save_smtp_settings(core: &Core, input: &SmtpSettingsInput) -> AppResult<S
     repo::set_raw(&tx, "smtp_username", &username)?;
     repo::set_raw(&tx, "smtp_sender_email", &sender_email)?;
     repo::set_raw(&tx, "smtp_sender_name", &sender_name)?;
+    repo::set_bool(&tx, "smtp_skipped", false)?;
     let user_id = repo::get_user(&tx)?.map(|u| u.id);
     repo::insert_event(
         &tx,
@@ -235,6 +271,19 @@ pub fn save_smtp_settings(core: &Core, input: &SmtpSettingsInput) -> AppResult<S
 
 /// Send an email using the configured SMTP transport. Blocking network I/O.
 pub fn send_email(core: &Core, to: &str, subject: &str, text: &str, html: &str) -> Result<(), AppError> {
+    send_email_with_attachment(core, to, subject, text, html, None)
+}
+
+/// Send an email with an optional binary attachment (for example an intruder
+/// JPEG snapshot). Blocking network I/O.
+pub fn send_email_with_attachment(
+    core: &Core,
+    to: &str,
+    subject: &str,
+    text: &str,
+    html: &str,
+    attachment: Option<(&str, &str, &[u8])>,
+) -> Result<(), AppError> {
     let cfg = load_smtp_config(core).ok_or_else(|| {
         AppError::Email("Email delivery is not configured. Add SMTP settings in Settings > Email & SMTP.".into())
     })?;
@@ -245,12 +294,23 @@ pub fn send_email(core: &Core, to: &str, subject: &str, text: &str, html: &str) 
     let from_addr = cfg.sender_email.parse().map_err(|_| AppError::Validation("Invalid sender email address.".into()))?;
     let to_addr = to.parse().map_err(|_| AppError::Validation("Invalid recipient email address.".into()))?;
     let from = Mailbox::new(Some(cfg.sender_name.clone()), from_addr);
-    let message = Message::builder()
+    let alt = MultiPart::alternative_plain_html(text.to_string(), html.to_string());
+    let message_builder = Message::builder()
         .from(from)
         .to(Mailbox::new(None, to_addr))
-        .subject(subject)
-        .multipart(lettre::message::MultiPart::alternative_plain_html(text.to_string(), html.to_string()))
-        .map_err(|e| AppError::Email(format!("Could not build the email: {e}")))?;
+        .subject(subject);
+    let message = if let Some((filename, mime, bytes)) = attachment {
+        let ct = ContentType::parse(mime)
+            .map_err(|_| AppError::Internal("Invalid attachment content type.".into()))?;
+        let part = Attachment::new(filename.to_string()).body(bytes.to_vec(), ct);
+        message_builder
+            .multipart(MultiPart::mixed().multipart(alt).singlepart(part))
+            .map_err(|e| AppError::Email(format!("Could not build the email: {e}")))?
+    } else {
+        message_builder
+            .multipart(alt)
+            .map_err(|e| AppError::Email(format!("Could not build the email: {e}")))?
+    };
 
     let builder = match cfg.tls_mode.as_str() {
         "starttls" => SmtpTransport::starttls_relay(&cfg.host),
@@ -270,6 +330,25 @@ pub fn send_email(core: &Core, to: &str, subject: &str, text: &str, html: &str) 
         .map_err(|e| AppError::Email(format!("SMTP delivery failed: {}", sanitize_smtp_error(&e.to_string()))))
 }
 
+/// Self-test SMTP delivery during onboarding by emailing `sender_email` only
+/// (prevents unauthenticated relay to arbitrary addresses).
+pub fn send_onboarding_test_email(core: &Core) -> AppResult<EmailSendOutcome> {
+    let cfg = load_smtp_config(core).ok_or_else(|| {
+        AppError::Email("Save complete SMTP settings before sending a test email.".into())
+    })?;
+    let content = crate::email::templates::test_email(&cfg.sender_email);
+    let outcome = send_and_record(
+        core,
+        None,
+        "test",
+        &cfg.sender_email,
+        &content.subject,
+        &content.text,
+        &content.html,
+    );
+    Ok(outcome)
+}
+
 /// Record the attempt in `email_notifications` and try to deliver it. Never
 /// returns an error: delivery failures are reported via the outcome and stored.
 pub fn send_and_record(
@@ -281,11 +360,26 @@ pub fn send_and_record(
     text: &str,
     html: &str,
 ) -> EmailSendOutcome {
+    send_and_record_with_attachment(core, user_id, notification_type, to, subject, text, html, None)
+}
+
+/// Record the attempt in `email_notifications` and try to deliver it with an
+/// optional binary attachment.
+pub fn send_and_record_with_attachment(
+    core: &Core,
+    user_id: Option<i64>,
+    notification_type: &str,
+    to: &str,
+    subject: &str,
+    text: &str,
+    html: &str,
+    attachment: Option<(&str, &str, &[u8])>,
+) -> EmailSendOutcome {
     let log_id = {
         let conn = core.db.lock();
         repo::insert_email_notification(&conn, user_id, notification_type, to, subject).ok()
     };
-    match send_email(core, to, subject, text, html) {
+    match send_email_with_attachment(core, to, subject, text, html, attachment) {
         Ok(()) => {
             if let Some(id) = log_id {
                 let conn = core.db.lock();

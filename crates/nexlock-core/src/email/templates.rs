@@ -224,3 +224,23 @@ pub fn test_email(account_email: &str) -> EmailContent {
         "If you did not expect this email, someone with access to your NEXLOCK settings sent it.",
     )
 }
+
+/// Security alert sent when failed unlock attempts trigger intruder webcam capture.
+pub fn intruder_alert_email(reason: &str, captured_at: &str, photo_attached: bool) -> EmailContent {
+    let mut lines = vec![
+        format!("Trigger: {reason}"),
+        format!("Captured at: {captured_at}"),
+    ];
+    if photo_attached {
+        lines.push("A webcam snapshot taken during the failed unlock attempts is attached to this email as a JPEG image.".to_string());
+    } else {
+        lines.push("No webcam snapshot could be attached (camera unavailable or access denied).".to_string());
+    }
+    lines.push("If this was not you, review your Activity Log in NEXLOCK and consider changing your master password.".to_string());
+    notification_email(
+        "Intruder alert: failed unlock attempts",
+        "Repeated failed unlock attempts were detected on your NEXLOCK account.",
+        &lines,
+        "This photo was sent directly via your configured SMTP server. NEXLOCK never asks for passwords, PINs, or authenticator codes by email.",
+    )
+}

@@ -21,6 +21,10 @@ export function UninstallAuth() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [lockout, setLockout] = React.useState(0);
+  const credRef = React.useRef<HTMLInputElement>(null);
+  const focusCred = () => {
+    requestAnimationFrame(() => credRef.current?.focus());
+  };
 
   const syncLockout = React.useCallback(async () => {
     try {
@@ -143,6 +147,7 @@ export function UninstallAuth() {
       setError(errorMessage(e));
       await syncLockout();
       setBusy(false);
+      focusCred();
     }
   };
 
@@ -203,23 +208,27 @@ export function UninstallAuth() {
         ) : method === "pin" ? (
           <Field label="PIN">
             <Input
+              ref={credRef}
               type="password"
               inputMode="numeric"
               autoFocus
-              disabled={locked || busy}
+              disabled={locked}
+              readOnly={busy}
               value={credential}
               onChange={(e) => setCredential(e.target.value.replace(/\D/g, "").slice(0, 12))}
-              onKeyDown={(e) => e.key === "Enter" && void submit()}
+              onKeyDown={(e) => e.key === "Enter" && !busy && void submit()}
             />
           </Field>
         ) : (
           <Field label="Master password">
             <PasswordInput
+              ref={credRef}
               autoFocus
-              disabled={locked || busy}
+              disabled={locked}
+              readOnly={busy}
               value={credential}
               onChange={(e) => setCredential(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void submit()}
+              onKeyDown={(e) => e.key === "Enter" && !busy && void submit()}
             />
           </Field>
         )}

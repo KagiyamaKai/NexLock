@@ -187,6 +187,244 @@ pub(crate) fn bgrx_frame_to_jpeg(
 }
 
 #[cfg(windows)]
+mod screen_flash {
+    use std::ffi::c_void;
+    use std::ptr;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        CreateSolidBrush, DeleteObject, FillRect, BeginPaint, EndPaint, PAINTSTRUCT,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
+        PeekMessageW, RegisterClassW, ShowWindow, TranslateMessage, MSG, PM_REMOVE,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP,
+    };
+
+    const IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS: u32 = 0x0023_0498;
+    const IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS: u32 = 0x0023_049C;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const OPEN_EXISTING: u32 = 3;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct DisplayBrightness {
+        display_policy: u8,
+        ac_brightness: u8,
+        dc_brightness: u8,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *const c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: *mut c_void,
+        ) -> *mut c_void;
+        fn DeviceIoControl(
+            h_device: *mut c_void,
+            dw_io_control_code: u32,
+            lp_in_buffer: *const c_void,
+            n_in_buffer_size: u32,
+            lp_out_buffer: *mut c_void,
+            n_out_buffer_size: u32,
+            lp_bytes_returned: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+    }
+
+    fn open_lcd_handle() -> Option<*mut c_void> {
+        let name: Vec<u16> = "\\\\.\\LCD\0".encode_utf16().collect();
+        let h = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                ptr::null(),
+                OPEN_EXISTING,
+                0,
+                ptr::null_mut(),
+            )
+        };
+        if h.is_null() || h == (-1isize as *mut c_void) {
+            None
+        } else {
+            Some(h)
+        }
+    }
+
+    fn get_lcd_brightness() -> Option<DisplayBrightness> {
+        let h = open_lcd_handle()?;
+        let mut current = DisplayBrightness {
+            display_policy: 0,
+            ac_brightness: 0,
+            dc_brightness: 0,
+        };
+        let mut returned = 0u32;
+        let ok = unsafe {
+            DeviceIoControl(
+                h,
+                IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS,
+                ptr::null(),
+                0,
+                (&mut current as *mut DisplayBrightness).cast(),
+                std::mem::size_of::<DisplayBrightness>() as u32,
+                &mut returned,
+                ptr::null_mut(),
+            )
+        };
+        unsafe { CloseHandle(h) };
+        if ok != 0 && returned >= std::mem::size_of::<DisplayBrightness>() as u32 {
+            Some(current)
+        } else {
+            None
+        }
+    }
+
+    fn set_lcd_brightness(mut target: DisplayBrightness) {
+        let Some(h) = open_lcd_handle() else {
+            return;
+        };
+        let mut returned = 0u32;
+        unsafe {
+            DeviceIoControl(
+                h,
+                IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS,
+                (&mut target as *mut DisplayBrightness).cast(),
+                std::mem::size_of::<DisplayBrightness>() as u32,
+                ptr::null_mut(),
+                0,
+                &mut returned,
+                ptr::null_mut(),
+            );
+            CloseHandle(h);
+        }
+    }
+
+    unsafe extern "system" fn flash_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                let brush = CreateSolidBrush(COLORREF(0x00FF_FFFF));
+                let _ = FillRect(hdc, &ps.rcPaint, brush);
+                let _ = DeleteObject(brush.into());
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    fn create_white_overlay() -> Option<HWND> {
+        unsafe {
+            let class_name: Vec<u16> = "NEXLOCK_FLASH_OVERLAY\0".encode_utf16().collect();
+            let hmod = GetModuleHandleW(None).ok()?;
+            let hinst = HINSTANCE(hmod.0);
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(flash_wnd_proc),
+                hInstance: hinst,
+                lpszClassName: PCWSTR(class_name.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let cx = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+            let cy = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR::null(),
+                WS_POPUP,
+                x,
+                y,
+                cx,
+                cy,
+                None,
+                None,
+                Some(hinst),
+                None,
+            )
+            .ok()?;
+
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let mut msg = MSG::default();
+            for _ in 0..8 {
+                if !PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
+                    break;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let _ = HANDLE(hwnd.0);
+            Some(hwnd)
+        }
+    }
+
+    /// Boosts internal LCD brightness to 100% and covers the virtual screen
+    /// with a pure-white topmost overlay during fast webcam capture, then
+    /// restores brightness and closes the overlay immediately on drop.
+    pub struct FlashGuard {
+        prev_brightness: Option<DisplayBrightness>,
+        hwnd: Option<HWND>,
+    }
+
+    impl FlashGuard {
+        pub fn activate() -> Self {
+            let prev_brightness = get_lcd_brightness();
+            if let Some(prev) = prev_brightness {
+                // Policy 3 = apply to both AC and DC immediately.
+                set_lcd_brightness(DisplayBrightness {
+                    display_policy: prev.display_policy.max(3),
+                    ac_brightness: 100,
+                    dc_brightness: 100,
+                });
+            }
+            let hwnd = create_white_overlay();
+            // Brief settle so the white screen illuminates before reading frames.
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            Self {
+                prev_brightness,
+                hwnd,
+            }
+        }
+    }
+
+    impl Drop for FlashGuard {
+        fn drop(&mut self) {
+            if let Some(hwnd) = self.hwnd.take() {
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+            }
+            if let Some(prev) = self.prev_brightness.take() {
+                set_lcd_brightness(prev);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn capture_jpeg_frame() -> AppResult<Vec<u8>> {
     use windows::Win32::Media::MediaFoundation::{
         IMFAttributes, IMFMediaSource, IMFSample, MFCreateAttributes, MFCreateMediaType,
@@ -274,14 +512,17 @@ fn capture_jpeg_frame() -> AppResult<Vec<u8>> {
             .map(|v| v as i32)
             .unwrap_or((width * 4) as i32);
 
+        // Turn up brightness and flash pure white right as the camera is ready,
+        // then snap fast and immediately restore via Drop.
+        let _flash = screen_flash::FlashGuard::activate();
         let started = Instant::now();
         let mut last_frame: Option<Vec<u8>> = None;
         let mut valid_frames = 0u32;
 
-        // Read several warmup frames (~300-600 ms on 30 fps webcams) so
-        // cold-start auto-exposure stabilizes instead of saving a black frame.
-        for _ in 0..16 {
-            if started.elapsed() > Duration::from_secs(2) && last_frame.is_some() {
+        // Fast flash capture: grab just a couple frames while the screen is
+        // lit bright white at max brightness, keeping the flash brief.
+        for _ in 0..8 {
+            if started.elapsed() > Duration::from_millis(900) && last_frame.is_some() {
                 break;
             }
             let mut flags = 0u32;
@@ -309,9 +550,9 @@ fn capture_jpeg_frame() -> AppResult<Vec<u8>> {
                     }
                 }
             } else {
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(15));
             }
-            if valid_frames >= 6 {
+            if valid_frames >= 3 {
                 break;
             }
         }
@@ -428,8 +669,142 @@ pub fn capture_and_store(
     Ok(meta)
 }
 
+/// Send an intruder alert email via the user's configured SMTP server,
+/// attaching the JPEG snapshot when available. Respects notification prefs
+/// (`email_enabled` and `suspicious_activity`) and never throws.
+fn maybe_email_intruder_alert(
+    core: &Core,
+    user_id: Option<i64>,
+    reason: &str,
+    captured_at: &str,
+    jpeg_bytes: Option<&[u8]>,
+    file_name: Option<&str>,
+) {
+    if !crate::email::smtp::smtp_configured(core) {
+        return;
+    }
+    let Some((uid, email, allowed)) = ({
+        let conn = core.db.lock();
+        let user = user_id
+            .and_then(|id| repo::get_user_by_id(&conn, id).ok().flatten())
+            .or_else(|| repo::get_user(&conn).ok().flatten());
+        user.map(|u| {
+            let allowed = repo::get_notification_prefs(&conn, u.id)
+                .map(|p| p.email_enabled && p.suspicious_activity)
+                .unwrap_or(true);
+            (u.id, u.email, allowed)
+        })
+    }) else {
+        return;
+    };
+    if !allowed {
+        return;
+    }
+    let attached = jpeg_bytes.is_some();
+    let content = crate::email::templates::intruder_alert_email(reason, captured_at, attached);
+    let attachment = match (jpeg_bytes, file_name) {
+        (Some(bytes), Some(name)) => Some((name, "image/jpeg", bytes)),
+        _ => None,
+    };
+    let outcome = crate::email::smtp::send_and_record_with_attachment(
+        core,
+        Some(uid),
+        "intruder_alert",
+        &email,
+        &content.subject,
+        &content.text,
+        &content.html,
+        attachment,
+    );
+    let conn = core.db.lock();
+    if outcome.sent {
+        let _ = repo::insert_event(
+            &conn,
+            &repo::NewEvent {
+                user_id: Some(uid),
+                event_type: "intruder_email_sent",
+                severity: "warning",
+                description: if attached {
+                    "Intruder alert email with webcam photo sent via SMTP."
+                } else {
+                    "Intruder alert email sent via SMTP (no webcam photo available)."
+                },
+                app_id: None,
+                metadata: None,
+            },
+        );
+    } else if let Some(err) = outcome.error {
+        let _ = repo::insert_event(
+            &conn,
+            &repo::NewEvent {
+                user_id: Some(uid),
+                event_type: "intruder_email_failed",
+                severity: "info",
+                description: &format!("Intruder alert email could not be sent: {err}"),
+                app_id: None,
+                metadata: None,
+            },
+        );
+    }
+}
+
+/// Capture a webcam frame (with brightness boost + white-screen flash),
+/// store it encrypted locally, and email it via configured SMTP to test the
+/// full intruder-alert pipeline. Returns `(meta, email_sent, email_error)`.
+pub fn capture_and_email_test(
+    core: &Core,
+    user_id: i64,
+    retention_limit: usize,
+) -> AppResult<(IntruderCapture, bool, Option<String>)> {
+    if !crate::email::smtp::smtp_configured(core) {
+        return Err(AppError::Email(
+            "Configure and save SMTP settings first before sending a test photo alert.".into(),
+        ));
+    }
+    let email = {
+        let conn = core.db.lock();
+        repo::get_user_by_id(&conn, user_id)?
+            .ok_or_else(|| AppError::NotFound("Account not found.".into()))?
+            .email
+    };
+    let jpeg = capture_jpeg_frame()?;
+    let reason = "Manual intruder email alert test";
+    let meta = store_capture_bytes(core, &jpeg, reason, retention_limit)?;
+    {
+        let conn = core.db.lock();
+        let _ = repo::insert_event(
+            &conn,
+            &repo::NewEvent {
+                user_id: Some(user_id),
+                event_type: "intruder_captured",
+                severity: "info",
+                description: "Test intruder webcam photo captured.",
+                app_id: None,
+                metadata: Some(&format!(
+                    "{{\"captureId\":\"{}\",\"sizeBytes\":{}}}",
+                    meta.id, meta.size_bytes
+                )),
+            },
+        );
+    }
+    let content = crate::email::templates::intruder_alert_email(reason, &meta.captured_at, true);
+    let outcome = crate::email::smtp::send_and_record_with_attachment(
+        core,
+        Some(user_id),
+        "intruder_alert_test",
+        &email,
+        &content.subject,
+        &content.text,
+        &content.html,
+        Some((&meta.file_name, "image/jpeg", &jpeg)),
+    );
+    Ok((meta, outcome.sent, outcome.error))
+}
+
 /// Trigger a local webcam capture on a background thread without blocking
 /// authentication UI responses. Enforces single-flight & a short cooldown.
+/// When SMTP is already configured, emails the captured JPEG snapshot to the
+/// registered account email address.
 pub fn capture_intruder_async(
     data_dir: &Path,
     user_id: Option<i64>,
@@ -463,19 +838,68 @@ pub fn capture_intruder_async(
             let Ok(core) = Core::open(&dir) else {
                 return;
             };
-            if let Err(err) = capture_and_store(&core, user_id, &reason, retention_limit) {
-                let conn = core.db.lock();
-                let _ = repo::insert_event(
-                    &conn,
-                    &repo::NewEvent {
-                        user_id,
-                        event_type: "intruder_capture_failed",
-                        severity: "info",
-                        description: &format!("Intruder capture skipped: {err}"),
-                        app_id: None,
-                        metadata: None,
-                    },
-                );
+            match capture_jpeg_frame() {
+                Ok(jpeg) => match store_capture_bytes(&core, &jpeg, &reason, retention_limit) {
+                    Ok(meta) => {
+                        {
+                            let conn = core.db.lock();
+                            let _ = repo::insert_event(
+                                &conn,
+                                &repo::NewEvent {
+                                    user_id,
+                                    event_type: "intruder_captured",
+                                    severity: "warning",
+                                    description: &format!("Intruder webcam photo captured ({reason})."),
+                                    app_id: None,
+                                    metadata: Some(&format!(
+                                        "{{\"captureId\":\"{}\",\"sizeBytes\":{}}}",
+                                        meta.id, meta.size_bytes
+                                    )),
+                                },
+                            );
+                        }
+                        maybe_email_intruder_alert(
+                            &core,
+                            user_id,
+                            &reason,
+                            &meta.captured_at,
+                            Some(&jpeg),
+                            Some(&meta.file_name),
+                        );
+                    }
+                    Err(err) => {
+                        let conn = core.db.lock();
+                        let _ = repo::insert_event(
+                            &conn,
+                            &repo::NewEvent {
+                                user_id,
+                                event_type: "intruder_capture_failed",
+                                severity: "info",
+                                description: &format!("Intruder capture skipped: {err}"),
+                                app_id: None,
+                                metadata: None,
+                            },
+                        );
+                        drop(conn);
+                        maybe_email_intruder_alert(&core, user_id, &reason, &now_iso(), None, None);
+                    }
+                },
+                Err(err) => {
+                    let conn = core.db.lock();
+                    let _ = repo::insert_event(
+                        &conn,
+                        &repo::NewEvent {
+                            user_id,
+                            event_type: "intruder_capture_failed",
+                            severity: "info",
+                            description: &format!("Intruder capture skipped: {err}"),
+                            app_id: None,
+                            metadata: None,
+                        },
+                    );
+                    drop(conn);
+                    maybe_email_intruder_alert(&core, user_id, &reason, &now_iso(), None, None);
+                }
             }
         });
 }
