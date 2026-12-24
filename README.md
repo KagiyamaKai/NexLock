@@ -1,4 +1,26 @@
-# NEXLOCK
+<div align="center">
+  <img src="src-tauri/icons/128x128@2x.png" alt="NEXLOCK Logo" width="104" height="104" />
+  <h1>NEXLOCK</h1>
+  <p><strong>Local-first Windows 11 desktop application locker</strong></p>
+  <p>
+    <a href="https://ko-fi.com/kagiyama">
+      <img src="https://img.shields.io/badge/Support%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support on Ko-fi" />
+    </a>
+    <a href="https://github.com/KagiyamaKai/NexLock/releases/tag/v0.1.0">
+      <img src="https://img.shields.io/badge/Release-v0.1.0-2563EB?style=for-the-badge" alt="Latest release v0.1.0" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="License: MIT" />
+    </a>
+  </p>
+  <p>
+    <a href="https://ko-fi.com/kagiyama">Support development on Ko-fi</a> ·
+    <a href="https://github.com/KagiyamaKai/NexLock/releases/tag/v0.1.0">Download Windows x64 Installer</a> ·
+    <a href="#screenshots">View UI</a>
+  </p>
+</div>
+
+<br />
 
 **NEXLOCK** is a local-first Windows 11 desktop app that password-protects
 selected applications. When someone tries to open a protected program, a
@@ -11,8 +33,6 @@ and optional **Neon PostgreSQL** cloud sync through a separate Rust backend.
 The interface follows a minimalist Windows 11 design (light/dark/system theme,
 no emojis, Lucide icons only).
 
-> **Latest release:** [NEXLOCK v0.1.0 for Windows x64](https://github.com/KagiyamaKai/NexLock/releases/tag/v0.1.0)
-
 > NEXLOCK is a user-mode application lock. It is an honest convenience and
 > deterrence layer for a shared Windows PC, **not** a security boundary against
 > administrators, malware, Safe Mode, or boot media. See
@@ -22,6 +42,7 @@ no emojis, Lucide icons only).
 
 ## Table of contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Memory footprint](#memory-footprint)
 - [Offline-first design](#offline-first-design)
@@ -40,6 +61,27 @@ no emojis, Lucide icons only).
 - [Security model and honest limitations](#security-model-and-honest-limitations)
 - [Documentation](#documentation)
 - [License](#license)
+
+---
+
+## Screenshots
+
+<div align="center">
+  <img src="docs/images/ui-dashboard.png" alt="NEXLOCK Dashboard" width="900" />
+  <p><em>Dashboard — protection status, authentication methods, and live activity feed</em></p>
+</div>
+
+| Applications & Per-App Rules | Background Agent & `NEXLOCKGuard` Service |
+| :---: | :---: |
+| <img src="docs/images/ui-applications.png" alt="NEXLOCK Applications" width="460" /> | <img src="docs/images/ui-protection.png" alt="NEXLOCK Protection" width="460" /> |
+
+| Google Authenticator MFA & Recovery Codes | Security, Lockout & Intruder Capture Settings |
+| :---: | :---: |
+| <img src="docs/images/ui-mfa.png" alt="NEXLOCK Google MFA" width="460" /> | <img src="docs/images/ui-settings.png" alt="NEXLOCK Settings" width="460" /> |
+
+| Unlock Screen | Compact 420×380 App Lock Prompt |
+| :---: | :---: |
+| <img src="docs/images/ui-unlock.png" alt="NEXLOCK Unlock Screen" width="520" /> | <img src="docs/images/ui-lock-prompt.png" alt="NEXLOCK App Lock Prompt" width="320" /> |
 
 ---
 
@@ -573,4 +615,4 @@ results and pending verification items.
 
 ## License
 
-MIT
+Licensed under the [MIT License](LICENSE).
